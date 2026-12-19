@@ -1,0 +1,23 @@
+[
+  {
+    "date": "2026-02-02",
+    "source": "Project Retro JSON",
+    "text": "Stopped saying yes to ad-hoc Slack requests before checking sprint capacity. Saved ~5 hours this week. #boundaries #focus",
+    "tags": ["retro", "boundaries", "focus"],
+    "isPrivate": false
+  },
+  {
+    "date": "2026-07-28",
+    "source": "Journal JSON",
+    "text": "Hardly wrote any notes in July. Need a lighter tracking habit for summer months. #gap #reflection",
+    "tags": ["journal", "gap"],
+    "isPrivate": false
+  },
+  {
+    "date": "2026-12-08",
+    "source": "Finance Note",
+    "text": "[Private] Reviewed emergency fund and canceled $89/mo of unused subscriptions. #private #finance",
+    "tags": ["finance", "private"],
+    "isPrivate": true
+  }
+]

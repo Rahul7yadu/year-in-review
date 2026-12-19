@@ -1,0 +1,24 @@
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//YearInReview//Dummy Calendar//EN
+BEGIN:VEVENT
+DTSTART:20260122T090000Z
+SUMMARY:All-day leadership offsite
+DESCRIPTION:6 hours of slides and strategy debates. Felt drained by 4pm. #meetings #energy
+END:VEVENT
+BEGIN:VEVENT
+DTSTART:20260410T140000Z
+SUMMARY:Demo day: CLI onboarding tool
+DESCRIPTION:Team loved the 3-hour onboarding flow. Huge morale boost. #win #impact
+END:VEVENT
+BEGIN:VEVENT
+DTSTART:20260618T110000Z
+SUMMARY:Private counseling check-in
+DESCRIPTION:[Private] Discussed work-life boundaries and fear of saying no. #private #wellbeing
+END:VEVENT
+BEGIN:VEVENT
+DTSTART:20261015T170000Z
+SUMMARY:Local-first web meetup talk
+DESCRIPTION:Gave my first public talk of the year. Great Q&A afterward! #teaching #growth
+END:VEVENT
+END:VCALENDAR

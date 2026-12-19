@@ -1,0 +1,9 @@
+date,activity,category,notes,private
+2026-01-18,Weekly sprint planning,work,Too many status updates again; energy dipped afterward #meetings,false
+2026-02-14,10k trail run with Priya,health,Felt awesome being offline all morning #outdoors #energy,false
+2026-03-09,Q1 architecture review,work,Cut 3 unnecessary microservices and simplified deploy pipeline #win,false
+2026-04-21,Doctor follow-up appointment,health,[Private] Blood pressure slightly elevated; advised 30m daily walk #private #health,true
+2026-05-03,Takeout food week,expense,Spent $195 on delivery during release crunch #spending,false
+not-a-date,Random brainstorm note,misc,Undated row to test graceful date parsing #idea,false
+2026-09-20,Mentoring session with junior dev,teaching,Walked through debugging flow; genuinely recharged after #teaching #energy,false
+2026-11-05,Weekend cabin trip,rest,Zero Slack or email for 3 days straight #rest #boundaries,false
