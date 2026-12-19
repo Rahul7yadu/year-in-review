@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- A year coming full circle, with an insight at its centre. Colors match the accent and bg tokens. -->
+  <rect width="32" height="32" rx="7" fill="#243e8c"/>
+  <path d="M21.5 6.47 A11 11 0 1 1 10.5 6.47" fill="none" stroke="#f6f4ef" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="16" cy="5" r="2.2" fill="#e8b45a"/>
+  <path d="M16 9.5 Q17.2 14.8 22.5 16 Q17.2 17.2 16 22.5 Q14.8 17.2 9.5 16 Q14.8 14.8 16 9.5Z" fill="#f6f4ef"/>
+</svg>
