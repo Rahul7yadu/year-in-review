@@ -1,11 +1,13 @@
 import { NextResponse } from "next/server";
-import { eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { getDb } from "@/db";
 import { insights, records } from "@/db/schema";
 import { getSessionUser } from "@/lib/auth";
+import { fitRecords, lensNote } from "@/lib/prompt";
 import { generateStructuredJson, isGeminiConfigured } from "@/lib/gemini";
 import type { ConfidenceLevel, EvidenceCitation, InsightCategory } from "@/lib/types";
-import { groundCitations } from "@/lib/evidence";
+import { applyConfidenceFloor, groundCitations } from "@/lib/evidence";
+import { computeCoverage } from "@/lib/coverage";
 
 interface GeneratedInsight {
   category: InsightCategory;
@@ -44,19 +46,22 @@ export async function POST(req: Request) {
       );
     }
 
-    const formattedRecords = userRecords.map((r) => ({
+    const formattedRecords = fitRecords(userRecords.map((r) => ({
       recordId: r.id,
       date: r.date,
       source: r.source,
       text: r.text,
       tags: r.tags,
       isPrivate: r.isPrivate,
-    }));
+    })));
 
     const systemInstruction = `You are a candid, evidence-based Year-in-Review Analyst.
 Analyze ONLY the provided records. Never invent facts or assume unrecorded events.
 Return strictly valid JSON with shape:
 {
+  "recordEnergy": [
+    { "recordId": "exact recordId", "energy": -2 }
+  ],
   "insights": [
     {
       "category": "pattern" | "turning_point" | "blind_spot",
@@ -72,15 +77,20 @@ Return strictly valid JSON with shape:
 }
 Produce 2-3 patterns, 2-3 turning points, and 2-3 blind spots.
 Every single insight MUST cite 1-3 exact records using their exact recordId, quote, source, and date.
+Score every record in "recordEnergy" with an integer from -2 (clearly draining) to 2 (clearly energizing); use 0 when neutral or unclear.
+Use the monthly coverage to name gap months rather than guessing what happened in them.
 For blind_spot insights, explicitly note where tracking is missing or sparse.`;
 
-    const result = await generateStructuredJson<{ insights: GeneratedInsight[] }>(
-      systemInstruction,
+    const result = await generateStructuredJson<{
+      insights: GeneratedInsight[];
+      recordEnergy?: { recordId: string; energy: number }[];
+    }>(
+      systemInstruction + lensNote(req),
       `Analyze these ${formattedRecords.length} records from the user's year:\n${JSON.stringify(
         formattedRecords,
         null,
         2
-      )}`,
+      )}\nMonthly coverage: ${JSON.stringify(computeCoverage(userRecords))}`,
       requestedModel
     );
 
@@ -97,7 +107,9 @@ For blind_spot insights, explicitly note where tracking is missing or sparse.`;
         item.evidenceNote || "Based strictly on the currently ingested records."
       ).slice(0, 600),
       revisionNote: null,
-    })).filter((item) => item.evidence.length > 0);
+    }))
+      .filter((item) => item.evidence.length > 0)
+      .map((item) => applyConfidenceFloor(item, userRecords));
 
     // Keep the previous insights when the model returns nothing usable.
     if (normalized.length === 0) {
@@ -107,14 +119,42 @@ For blind_spot insights, explicitly note where tracking is missing or sparse.`;
       );
     }
 
+    const knownIds = new Set(userRecords.map((r) => r.id));
+    const energy: Record<string, number> = {};
+    for (const e of Array.isArray(result.recordEnergy) ? result.recordEnergy : []) {
+      if (e && knownIds.has(e.recordId) && Number.isFinite(e.energy)) {
+        energy[e.recordId] = Math.max(-2, Math.min(2, Math.round(e.energy)));
+      }
+    }
+    // One update per distinct score rather than one per record.
+    for (const score of [-2, -1, 0, 1, 2]) {
+      const ids = Object.keys(energy).filter((id) => energy[id] === score);
+      if (ids.length === 0) continue;
+      await db
+        .update(records)
+        .set({ energy: score })
+        .where(and(eq(records.userId, user.id), inArray(records.id, ids)));
+    }
+
+    // Stay private across re-analysis: anything citing a previously private record.
+    const previous = await db.select().from(insights).where(eq(insights.userId, user.id));
+    const privateRecordIds = new Set(
+      previous.filter((i) => i.isPrivate).flatMap((i) => i.evidence.map((e) => e.recordId))
+    );
+    const values = normalized.map((item) => ({
+      ...item,
+      isPrivate: item.evidence.some((e) => privateRecordIds.has(e.recordId)),
+    }));
+
     // Replace previous insights for this user
     // `batch` runs both statements in one transaction.
     const [, inserted] = await db.batch([
       db.delete(insights).where(eq(insights.userId, user.id)),
-      db.insert(insights).values(normalized).returning(),
+      db.insert(insights).values(values).returning(),
     ]);
 
     return NextResponse.json({
+      energy,
       insights: inserted.map((i) => ({
         id: i.id,
         category: i.category,
@@ -124,6 +164,7 @@ For blind_spot insights, explicitly note where tracking is missing or sparse.`;
         evidence: i.evidence,
         evidenceNote: i.evidenceNote,
         revisionNote: i.revisionNote,
+        isPrivate: i.isPrivate,
         updatedAt: i.updatedAt.toISOString(),
       })),
     });

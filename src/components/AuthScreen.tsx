@@ -1,7 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { Sparkles, Lock, AlertCircle } from "lucide-react";
+import { AnimatePresence, MotionConfig, motion } from "motion/react";
+import { AlertCircle, AlertTriangle, Lock } from "lucide-react";
+import { Button, cn, Field, Input } from "./ui";
 import type { AuthUser } from "@/lib/types";
 
 interface AuthScreenProps {
@@ -43,140 +45,177 @@ export function AuthScreen({ hasDatabase, onAuthenticated }: AuthScreenProps) {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-slate-50 px-4">
-      <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl shadow-sm p-8">
-        <div className="flex items-center gap-3 mb-6">
-          <div className="h-10 w-10 rounded-xl bg-indigo-600 text-white flex items-center justify-center">
-            <Sparkles className="h-5 w-5" />
-          </div>
-          <div>
-            <h1 className="text-xl font-semibold text-slate-900">
-              Year-in-Review Analyst
+    <MotionConfig reducedMotion="user">
+      <div className="grid min-h-screen bg-bg lg:grid-cols-[1.1fr_1fr]">
+        {/* Editorial side */}
+        <aside className="relative hidden flex-col justify-between overflow-hidden border-r border-line bg-sunken/60 p-12 lg:flex">
+          <p className="font-display text-lg font-medium text-ink">Year in Review</p>
+
+          <motion.div
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.6, ease: [0.2, 0.8, 0.2, 1] }}
+            className="max-w-md space-y-8"
+          >
+            <h1 className="font-display text-2xl font-medium text-ink [text-wrap:balance]">
+              Look back on your year with receipts.
             </h1>
-            <p className="text-xs text-slate-500">
-              Evidence-backed reflection &amp; privacy-safe storytelling
+            <p className="text-base text-ink-2">
+              Bring in journals, calendars, and logs. Get insights that cite their sources, argue with the ones that
+              are wrong, and leave with a plan and a story you can share safely.
             </p>
-          </div>
-        </div>
 
-        {!hasDatabase && (
-          <div className="mb-4 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
-            <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-            <span>
-              <code>DATABASE_URL</code> is not set. Add your NeonDB connection string to{" "}
-              <code>.env.local</code> and run <code>npm run db:push</code> before signing in.
-            </span>
-          </div>
-        )}
+            <figure className="rounded-lg border border-line bg-surface p-5">
+              <div className="mb-3 flex items-center gap-2">
+                <span className="h-2 w-2 rounded-full bg-turning" aria-hidden="true" />
+                <span className="eyebrow">Turning point · sample</span>
+              </div>
+              <blockquote className="font-display text-lg leading-snug text-ink">
+                Shipping v2 early in March changed how you planned the rest of the spring.
+              </blockquote>
+              <figcaption className="figure mt-3 border-l-2 border-line-strong pl-3 text-xs text-muted">
+                “Shipped v2 early! Felt energized.” — Journal · 2026-03-14
+              </figcaption>
+            </figure>
+          </motion.div>
 
-        <div className="flex rounded-lg bg-slate-100 p-1 mb-6">
-          <button
-            type="button"
-            aria-pressed={mode === "login"}
-            onClick={() => {
-              setMode("login");
-              setError(null);
-            }}
-            className={`flex-1 py-1.5 text-sm font-medium rounded-md transition ${
-              mode === "login"
-                ? "bg-white text-slate-900 shadow-sm"
-                : "text-slate-600 hover:text-slate-900"
-            }`}
+          <p className="flex items-center gap-2 text-xs text-muted">
+            <Lock className="h-3.5 w-3.5" />
+            Entries marked private never reach the shareable story.
+          </p>
+        </aside>
+
+        {/* Form side */}
+        <main className="flex items-center justify-center px-6 py-12">
+          <motion.div
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.4, delay: 0.1, ease: [0.2, 0.8, 0.2, 1] }}
+            className="w-full max-w-sm"
           >
-            Sign In
-          </button>
-          <button
-            type="button"
-            aria-pressed={mode === "register"}
-            onClick={() => {
-              setMode("register");
-              setError(null);
-            }}
-            className={`flex-1 py-1.5 text-sm font-medium rounded-md transition ${
-              mode === "register"
-                ? "bg-white text-slate-900 shadow-sm"
-                : "text-slate-600 hover:text-slate-900"
-            }`}
-          >
-            Create Account
-          </button>
-        </div>
+            <p className="mb-10 font-display text-lg font-medium text-ink lg:hidden">Year in Review</p>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
-          {mode === "register" && (
-            <div>
-              <label htmlFor="auth-text" className="block text-xs font-medium text-slate-700 mb-1">
-                Name
-              </label>
-              <input
-                id="auth-text"
-                type="text"
-                required
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="Alex Rivera"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100"
-              />
+            <h2 className="font-display text-xl font-medium text-ink">
+              {mode === "login" ? "Welcome back" : "Create your account"}
+            </h2>
+            <p className="mt-1.5 text-sm text-muted">
+              {mode === "login" ? "Sign in to pick up where you left off." : "Your records stay in your own workspace."}
+            </p>
+
+            {!hasDatabase && (
+              <div className="mt-6 flex items-start gap-2.5 rounded-lg border border-warn/30 bg-warn/5 p-3 text-xs text-ink-2">
+                <AlertTriangle className="mt-px h-4 w-4 shrink-0 text-warn" />
+                <span>
+                  <code>DATABASE_URL</code> is not set. Add your NeonDB connection string to <code>.env.local</code> and
+                  run <code>npm run db:push</code> before signing in.
+                </span>
+              </div>
+            )}
+
+            <div className="relative mt-8 grid grid-cols-2 rounded bg-sunken p-0.5">
+              {(["login", "register"] as const).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  aria-pressed={mode === m}
+                  onClick={() => {
+                    setMode(m);
+                    setError(null);
+                  }}
+                  className={cn(
+                    "relative z-10 h-8 text-sm font-medium transition-colors duration-fast",
+                    mode === m ? "text-ink" : "text-muted hover:text-ink"
+                  )}
+                >
+                  {mode === m && (
+                    <motion.span
+                      layoutId="auth-mode"
+                      className="absolute inset-0 -z-10 rounded-sm bg-surface shadow-sm"
+                      transition={{ type: "spring", stiffness: 500, damping: 40 }}
+                    />
+                  )}
+                  {m === "login" ? "Sign in" : "Create account"}
+                </button>
+              ))}
             </div>
-          )}
 
-          <div>
-            <label htmlFor="auth-email" className="block text-xs font-medium text-slate-700 mb-1">
-              Email
-            </label>
-            <input
-              id="auth-email"
-              type="email"
-              required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="you@example.com"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100"
-            />
-          </div>
+            <form onSubmit={handleSubmit} className="mt-6 space-y-4">
+              <AnimatePresence initial={false}>
+                {mode === "register" && (
+                  <motion.div
+                    initial={{ opacity: 0, height: 0 }}
+                    animate={{ opacity: 1, height: "auto" }}
+                    exit={{ opacity: 0, height: 0 }}
+                    transition={{ duration: 0.2, ease: [0.2, 0.8, 0.2, 1] }}
+                    className="overflow-hidden"
+                  >
+                    <Field id="auth-text" label="Name">
+                      <Input
+                        id="auth-text"
+                        type="text"
+                        required
+                        autoComplete="name"
+                        value={name}
+                        onChange={(e) => setName(e.target.value)}
+                        placeholder="Alex Rivera"
+                      />
+                    </Field>
+                  </motion.div>
+                )}
+              </AnimatePresence>
 
-          <div>
-            <label htmlFor="auth-password" className="block text-xs font-medium text-slate-700 mb-1">
-              Password
-            </label>
-            <input
-              id="auth-password"
-              type="password"
-              required
-              minLength={6}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="••••••••"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100"
-            />
-          </div>
+              <Field id="auth-email" label="Email">
+                <Input
+                  id="auth-email"
+                  type="email"
+                  required
+                  autoComplete="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="you@example.com"
+                />
+              </Field>
 
-          {error && (
-            <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
-              {error}
-            </div>
-          )}
+              <Field id="auth-password" label="Password" hint={mode === "register" ? "At least 6 characters." : undefined}>
+                <Input
+                  id="auth-password"
+                  type="password"
+                  required
+                  minLength={6}
+                  autoComplete={mode === "login" ? "current-password" : "new-password"}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                />
+              </Field>
 
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50 transition"
-          >
-            {loading
-              ? mode === "login"
-                ? "Signing in..."
-                : "Creating account..."
-              : mode === "login"
-              ? "Sign In"
-              : "Create Account"}
-          </button>
-        </form>
+              <AnimatePresence>
+                {error && (
+                  <motion.p
+                    role="alert"
+                    initial={{ opacity: 0, y: -4 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0 }}
+                    className="flex items-start gap-2 text-sm text-danger"
+                  >
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                    {error}
+                  </motion.p>
+                )}
+              </AnimatePresence>
 
-        <div className="mt-6 flex items-center justify-center gap-1.5 text-xs text-slate-400">
-          <Lock className="h-3.5 w-3.5" />
-          <span>Your records are stored privately in your NeonDB account.</span>
-        </div>
+              <Button type="submit" variant="primary" loading={loading} className="w-full justify-center">
+                {loading
+                  ? mode === "login"
+                    ? "Signing in"
+                    : "Creating account"
+                  : mode === "login"
+                  ? "Sign in"
+                  : "Create account"}
+              </Button>
+            </form>
+          </motion.div>
+        </main>
       </div>
-    </div>
+    </MotionConfig>
   );
 }

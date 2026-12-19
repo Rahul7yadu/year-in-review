@@ -1,11 +1,13 @@
 import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
+import { z } from "zod";
 import { getDb } from "@/db";
 import { insights, plans, records, stories } from "@/db/schema";
 import { getSessionUser } from "@/lib/auth";
+import { lensNote } from "@/lib/prompt";
 import { generateStructuredJson, isGeminiConfigured } from "@/lib/gemini";
 import type { StoryChapter } from "@/lib/types";
-import { isInsightShareable } from "@/lib/evidence";
+import { shareableScope } from "@/lib/evidence";
 
 interface StoryPayload {
   headline: string;
@@ -38,16 +40,9 @@ export async function POST(req: Request) {
       db.select().from(plans).where(eq(plans.userId, user.id)),
     ]);
 
-    // HARD PRIVACY FILTER:
-    // 1. Exclude every record marked private before sending anything to Gemini.
-    const publicRecords = allRecords.filter((r) => !r.isPrivate);
+    // HARD PRIVACY FILTER: applied before anything is sent to Gemini.
+    const { publicRecords, safeInsights } = shareableScope(allRecords, allInsights);
     const excludedPrivateRecords = allRecords.length - publicRecords.length;
-
-    // 2. Keep an insight only if every citation is an existing non-private record.
-    const publicRecordIds = new Set(publicRecords.map((r) => r.id));
-    const safeInsights = allInsights.filter((insight) =>
-      isInsightShareable(insight.evidence, publicRecordIds)
-    );
     const excludedPrivateInsights = allInsights.length - safeInsights.length;
 
     if (publicRecords.length === 0) {
@@ -62,6 +57,7 @@ export async function POST(req: Request) {
     const safeCommitments = planRow
       ? planRow.commitments.filter(
           (c) =>
+            !c.isPrivate &&
             c.linkedInsightIds.length > 0 &&
             c.linkedInsightIds.every((id) => safeInsightIds.has(id))
         )
@@ -82,7 +78,7 @@ Return strictly valid JSON:
 }`;
 
     const generated = await generateStructuredJson<StoryPayload>(
-      systemInstruction,
+      systemInstruction + lensNote(req),
       JSON.stringify(
         {
           publicRecords: publicRecords.map((r) => ({
@@ -112,6 +108,8 @@ Return strictly valid JSON:
       outlook: String(generated.outlook || ""),
       excludedPrivateRecords,
       excludedPrivateInsights,
+      // A rewritten story is not published until the user shares it again.
+      shareToken: null,
     };
 
     const existing = await db.select().from(stories).where(eq(stories.userId, user.id));
@@ -140,5 +138,35 @@ Return strictly valid JSON:
       { error: err instanceof Error ? err.message : "Failed to generate story." },
       { status: 500 }
     );
+  }
+}
+
+const chapterSchema = z.object({ index: z.number().int().min(0), isPrivate: z.boolean() });
+
+/** Hides or restores one chapter in the saved story. */
+export async function PATCH(req: Request) {
+  const user = await getSessionUser();
+  if (!user) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  const parsed = chapterSchema.safeParse(await req.json().catch(() => null));
+  if (!parsed.success) {
+    return NextResponse.json({ error: "Invalid chapter update" }, { status: 400 });
+  }
+
+  try {
+    const db = getDb();
+    const [story] = await db.select().from(stories).where(eq(stories.userId, user.id));
+    if (!story?.chapters[parsed.data.index]) {
+      return NextResponse.json({ error: "Chapter not found" }, { status: 404 });
+    }
+    const chapters = story.chapters.map((c, i) =>
+      i === parsed.data.index ? { ...c, isPrivate: parsed.data.isPrivate } : c
+    );
+    await db.update(stories).set({ chapters }).where(eq(stories.userId, user.id));
+    return NextResponse.json({ chapters });
+  } catch (err) {
+    console.error("Update chapter error:", err);
+    return NextResponse.json({ error: "Failed to update the chapter." }, { status: 500 });
   }
 }

@@ -15,6 +15,7 @@ export interface YearRecord {
   text: string;
   tags: string[];
   isPrivate: boolean;
+  energy?: number | null;
   createdAt?: string;
 }
 
@@ -27,6 +28,7 @@ export interface InsightItem {
   evidence: EvidenceCitation[];
   evidenceNote: string;
   revisionNote?: string | null;
+  isPrivate?: boolean;
   updatedAt?: string;
 }
 
@@ -45,6 +47,7 @@ export interface PlanTheme {
   title: string;
   rationale: string;
   linkedInsightIds: string[];
+  isPrivate?: boolean;
 }
 
 export interface QuarterlyCommitment {
@@ -52,7 +55,9 @@ export interface QuarterlyCommitment {
   quarter: "Q1" | "Q2" | "Q3" | "Q4";
   title: string;
   actionStep: string;
+  done?: boolean;
   linkedInsightIds: string[];
+  isPrivate?: boolean;
 }
 
 export interface NextYearPlan {
@@ -65,6 +70,7 @@ export interface StoryChapter {
   title: string;
   body: string;
   highlight?: string;
+  isPrivate?: boolean;
 }
 
 export interface ShareableStory {
@@ -76,6 +82,7 @@ export interface ShareableStory {
   outlook: string;
   excludedPrivateRecords: number;
   excludedPrivateInsights: number;
+  shareToken?: string | null;
   updatedAt?: string;
 }
 

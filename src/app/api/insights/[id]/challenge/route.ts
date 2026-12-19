@@ -4,9 +4,10 @@ import { z } from "zod";
 import { getDb } from "@/db";
 import { insights, records } from "@/db/schema";
 import { getSessionUser } from "@/lib/auth";
+import { fitRecords, lensNote } from "@/lib/prompt";
 import { generateStructuredJson, isGeminiConfigured } from "@/lib/gemini";
 import type { ConfidenceLevel, EvidenceCitation } from "@/lib/types";
-import { groundCitations } from "@/lib/evidence";
+import { applyConfidenceFloor, groundCitations } from "@/lib/evidence";
 
 const challengeSchema = z.object({
   feedback: z.string().trim().min(2, "Enter your feedback or challenge.").max(1000),
@@ -63,13 +64,13 @@ export async function POST(
       .from(records)
       .where(eq(records.userId, user.id));
 
-    const formattedRecords = userRecords.map((r) => ({
+    const formattedRecords = fitRecords(userRecords.map((r) => ({
       recordId: r.id,
       date: r.date,
       source: r.source,
       text: r.text,
       isPrivate: r.isPrivate,
-    }));
+    })));
 
     const systemInstruction = `You are a candid Year-in-Review Analyst re-evaluating an existing insight in light of the user's pushback.
 Re-check the actual records honestly. Do not blindly agree if the evidence contradicts the user, and do not stubbornly defend an overstated claim if the evidence is thin.
@@ -84,7 +85,7 @@ Return strictly valid JSON:
 }`;
 
     const revised = await generateStructuredJson<RevisedInsightPayload>(
-      systemInstruction,
+      systemInstruction + lensNote(req),
       JSON.stringify(
         {
           currentInsight: {
@@ -106,16 +107,20 @@ Return strictly valid JSON:
 
     const validConfidence = new Set<ConfidenceLevel>(["High", "Medium", "Low"]);
     const evidence = groundCitations(revised.evidence, userRecords, 3);
+    const floored = applyConfidenceFloor(
+      {
+        confidence: validConfidence.has(revised.confidence) ? revised.confidence : existing.confidence,
+        evidence: evidence.length > 0 ? evidence : existing.evidence,
+        evidenceNote: String(revised.evidenceNote || existing.evidenceNote).slice(0, 600),
+      },
+      userRecords
+    );
     const [updated] = await db
       .update(insights)
       .set({
         title: String(revised.title || existing.title).slice(0, 160),
         summary: String(revised.summary || existing.summary).slice(0, 1200),
-        confidence: validConfidence.has(revised.confidence)
-          ? revised.confidence
-          : existing.confidence,
-        evidence: evidence.length > 0 ? evidence : existing.evidence,
-        evidenceNote: String(revised.evidenceNote || existing.evidenceNote).slice(0, 600),
+        ...floored,
         revisionNote: String(
           revised.revisionNote || "Revised based on your feedback."
         ).slice(0, 400),
@@ -134,6 +139,7 @@ Return strictly valid JSON:
         evidence: updated.evidence,
         evidenceNote: updated.evidenceNote,
         revisionNote: updated.revisionNote,
+        isPrivate: updated.isPrivate,
         updatedAt: updated.updatedAt.toISOString(),
       },
     });

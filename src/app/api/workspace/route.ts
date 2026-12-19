@@ -53,6 +53,7 @@ export async function GET() {
         text: r.text,
         tags: r.tags,
         isPrivate: r.isPrivate,
+        energy: r.energy,
         createdAt: r.createdAt.toISOString(),
       })),
       insights: userInsights.map((i) => ({
@@ -64,6 +65,7 @@ export async function GET() {
         evidence: i.evidence,
         evidenceNote: i.evidenceNote,
         revisionNote: i.revisionNote,
+        isPrivate: i.isPrivate,
         updatedAt: i.updatedAt.toISOString(),
       })),
       messages: userMessages.map((m) => ({
@@ -89,6 +91,7 @@ export async function GET() {
             turningPoints: storyRow.turningPoints,
             lessonsLearned: storyRow.lessonsLearned,
             outlook: storyRow.outlook,
+            shareToken: storyRow.shareToken,
             excludedPrivateRecords: storyRow.excludedPrivateRecords,
             excludedPrivateInsights: storyRow.excludedPrivateInsights,
             updatedAt: storyRow.updatedAt.toISOString(),

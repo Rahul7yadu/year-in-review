@@ -51,6 +51,7 @@ export async function PATCH(
         text: updated.text,
         tags: updated.tags,
         isPrivate: updated.isPrivate,
+        energy: updated.energy,
         createdAt: updated.createdAt.toISOString(),
       },
     });
@@ -72,10 +73,14 @@ export async function DELETE(
   try {
     const { id } = await context.params;
     const db = getDb();
-    const [deleted] = await db
-      .delete(records)
-      .where(and(eq(records.id, id), eq(records.userId, user.id)))
-      .returning({ id: records.id });
+    // A saved (possibly shared) story may quote the record, so discard it too.
+    const [[deleted]] = await db.batch([
+      db
+        .delete(records)
+        .where(and(eq(records.id, id), eq(records.userId, user.id)))
+        .returning({ id: records.id }),
+      db.delete(stories).where(eq(stories.userId, user.id)),
+    ]);
 
     if (!deleted) {
       return NextResponse.json({ error: "Record not found" }, { status: 404 });

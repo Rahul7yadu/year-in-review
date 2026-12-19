@@ -1,29 +1,54 @@
 "use client";
 
 import { useMemo, useState, type Dispatch, type SetStateAction } from "react";
-import { RefreshCw } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
+import { MessageSquareWarning, RefreshCw } from "lucide-react";
+import {
+  Button,
+  Card,
+  cn,
+  ConfidenceMeter,
+  EmptyState,
+  PageHeader,
+  SectionTitle,
+  Skeleton,
+  SkeletonText,
+  StagedStatus,
+  Textarea,
+} from "@/components/ui";
 import type { InsightCategory, InsightItem, YearRecord } from "@/lib/types";
 import type { Notify } from "./shared";
+import { Citation } from "./Citation";
+import { computeCoverage, type MonthCoverage } from "@/lib/coverage";
 
-const CATEGORY_META: Record<InsightCategory, { label: string; color: string }> = {
-  pattern: { label: "Patterns", color: "bg-indigo-50 text-indigo-700 border-indigo-200" },
-  turning_point: { label: "Turning Points", color: "bg-amber-50 text-amber-700 border-amber-200" },
-  blind_spot: { label: "Blind Spots", color: "bg-rose-50 text-rose-700 border-rose-200" },
+const CATEGORY_META: Record<InsightCategory, { label: string; dot: string }> = {
+  pattern: { label: "Patterns", dot: "bg-pattern" },
+  turning_point: { label: "Turning points", dot: "bg-turning" },
+  blind_spot: { label: "Blind spots", dot: "bg-blind" },
 };
 
-const CONFIDENCE_STYLE: Record<string, string> = {
-  High: "bg-emerald-50 text-emerald-700 border-emerald-200",
-  Medium: "bg-amber-50 text-amber-700 border-amber-200",
-  Low: "bg-slate-100 text-slate-600 border-slate-300",
-};
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 interface InsightsTabProps extends Notify {
+  onStoryDiscarded: () => void;
   records: YearRecord[];
   insights: InsightItem[];
   setInsights: Dispatch<SetStateAction<InsightItem[]>>;
   analyzing: boolean;
   onAnalyze: () => void;
+  onGoToSources: () => void;
   selectedModel: string;
+}
+
+function energyColor({ count, avgEnergy }: MonthCoverage) {
+  if (count === 0) return "border border-dashed border-line-strong";
+  if (avgEnergy === null || Math.abs(avgEnergy) < 0.5) return "bg-accent/60";
+  if (avgEnergy < 0) return avgEnergy <= -1.5 ? "bg-danger" : "bg-danger/55";
+  return avgEnergy >= 1.5 ? "bg-success" : "bg-success/55";
+}
+
+function energyLabel({ avgEnergy }: MonthCoverage) {
+  return avgEnergy === null ? "energy not scored" : `average energy ${avgEnergy}`;
 }
 
 /** Step 2: monthly activity chart, insight cards, and the challenge form. */
@@ -31,8 +56,10 @@ export function InsightsTab({
   records,
   insights,
   setInsights,
+  onStoryDiscarded,
   analyzing,
   onAnalyze,
+  onGoToSources,
   selectedModel,
   showError,
   showInfo,
@@ -42,24 +69,27 @@ export function InsightsTab({
   const [challengeText, setChallengeText] = useState("");
   const [challengeBusy, setChallengeBusy] = useState(false);
 
-  // Monthly activity bar chart data
-  const monthlyData = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const r of records) {
-      const key =
-        r.date && r.date !== "Undated" && /^\d{4}-\d{2}/.test(r.date)
-          ? r.date.slice(0, 7)
-          : "Undated";
-      counts.set(key, (counts.get(key) || 0) + 1);
+  const coverage = useMemo(() => computeCoverage(records), [records]);
+  const maxCount = Math.max(1, ...coverage.months.map((m) => m.count));
+  const monthSummary = coverage.months
+    .map((m) => `${m.month} ${m.count} entries, ${energyLabel(m)}`)
+    .join("; ");
+
+  async function handleTogglePrivate(id: string, isPrivate: boolean) {
+    clearBanner();
+    try {
+      const res = await fetch(`/api/insights/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ isPrivate }),
+      });
+      if (!res.ok) return showError((await res.json()).error || "Failed to update insight.");
+      setInsights((prev) => prev.map((i) => (i.id === id ? { ...i, isPrivate } : i)));
+      if (isPrivate) onStoryDiscarded();
+    } catch {
+      showError("Network error while updating the insight.");
     }
-    const sorted = Array.from(counts.entries()).sort((a, b) => {
-      if (a[0] === "Undated") return 1;
-      if (b[0] === "Undated") return -1;
-      return a[0].localeCompare(b[0]);
-    });
-    const max = Math.max(1, ...sorted.map(([, c]) => c));
-    return sorted.map(([month, count]) => ({ month, count, pct: Math.round((count / max) * 100) }));
-  }, [records]);
+  }
 
   async function handleChallengeSubmit(id: string) {
     if (!challengeText.trim()) return;
@@ -90,156 +120,220 @@ export function InsightsTab({
     blind_spot: insights.filter((i) => i.category === "blind_spot"),
   };
 
-  return (
-    <div className="space-y-6">
-      <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h2 className="text-base font-semibold text-slate-900">
-            Evidence-Backed Insights
-          </h2>
-          <p className="text-xs text-slate-500">
-            Every card includes confidence, exact citations, and an honesty note when data is thin.
-          </p>
-        </div>
-        <button
-          onClick={onAnalyze}
-          disabled={analyzing || records.length === 0}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${analyzing ? "animate-spin" : ""}`} />
-          {analyzing ? "Synthesizing..." : insights.length ? "Re-analyze Year" : "Analyze My Year"}
-        </button>
-      </div>
+  const analyzeSteps = [
+    `Reading ${records.length} entries`,
+    "Finding patterns",
+    "Locating turning points",
+    "Checking for blind spots",
+    "Citing evidence",
+  ];
 
-      {monthlyData.length > 0 && (
-        <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
-          <h3 className="text-xs font-semibold text-slate-700 mb-3">
-            Monthly Entry Activity
-          </h3>
-          <div
-          role="img"
-          aria-label={`Entries per month: ${monthlyData.map((d) => `${d.month} ${d.count}`).join(", ")}`}
-          className="flex items-end gap-2 h-28"
-        >
-            {monthlyData.map((d) => (
-              <div key={d.month} className="flex-1 flex flex-col items-center gap-1">
-                <span className="text-[10px] font-medium text-slate-500">{d.count}</span>
-                <div className="w-full bg-slate-100 rounded-t-md h-20 flex items-end overflow-hidden">
-                  <div
-                    className="w-full bg-indigo-500 rounded-t-md transition-all"
-                    style={{ height: `${Math.max(12, d.pct)}%` }}
-                  />
-                </div>
-                <span className="text-[10px] text-slate-500 truncate max-w-full">
-                  {d.month === "Undated" ? "Undated" : d.month.slice(5)}
+  return (
+    <div className="space-y-8">
+      <PageHeader
+        eyebrow="Step 2"
+        title="What the year says"
+        description="Every insight carries a confidence level, exact citations, and an honesty note when the data is thin."
+        actions={
+          <Button variant="primary" onClick={onAnalyze} loading={analyzing} disabled={records.length === 0}>
+            <RefreshCw />
+            {analyzing ? "Analyzing" : insights.length ? "Re-analyze" : "Analyze my year"}
+          </Button>
+        }
+      />
+
+      {coverage.months.length > 0 && (
+        <Card className="p-5">
+          <div className="mb-4 flex items-baseline justify-between">
+            <SectionTitle>Month by month</SectionTitle>
+            <span className="figure text-xs text-muted">
+              {records.length} total{coverage.undated > 0 && ` · ${coverage.undated} undated`}
+            </span>
+          </div>
+          <div role="img" aria-label={monthSummary} className="flex h-32 items-end gap-1.5">
+            {coverage.months.map((d, i) => (
+              <div
+                key={d.month}
+                title={`${d.month}: ${d.count} entries, ${energyLabel(d)}`}
+                className="flex h-full flex-1 flex-col items-center justify-end gap-1.5"
+              >
+                <span className="figure text-xs text-muted">{d.count}</span>
+                <motion.div
+                  className={cn("w-full max-w-7 origin-bottom rounded-t-sm", energyColor(d))}
+                  style={{ height: d.count ? `${Math.max(8, (d.count / maxCount) * 100) * 0.7}%` : "8%" }}
+                  initial={{ scaleY: 0 }}
+                  animate={{ scaleY: 1 }}
+                  transition={{ duration: 0.5, delay: i * 0.03, ease: [0.2, 0.8, 0.2, 1] }}
+                />
+                <span className="figure max-w-full truncate text-xs text-muted">
+                  {MONTHS[Number(d.month.slice(5)) - 1]}
                 </span>
               </div>
             ))}
           </div>
-        </div>
+          <p className="mt-3 text-xs text-muted">
+            Red months drained you, green months energized you, blue is neutral or not yet analyzed. Dashed means no
+            entries.
+          </p>
+        </Card>
       )}
 
-      {insights.length === 0 ? (
-        <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center text-xs text-slate-500">
-          No insights yet. Click <strong>Analyze My Year</strong> to synthesize your records.
-        </div>
-      ) : (
-        (["pattern", "turning_point", "blind_spot"] as InsightCategory[]).map((cat) => (
-          <section key={cat} className="space-y-3">
-            <h3 className="text-sm font-semibold text-slate-800">
-              {CATEGORY_META[cat].label}
-            </h3>
-            <div className="grid md:grid-cols-2 gap-4">
-              {groupedInsights[cat].map((ins) => (
-                <div
-                  key={ins.id}
-                  className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-3 flex flex-col justify-between"
-                >
-                  <div className="space-y-2.5">
-                    <div className="flex items-start justify-between gap-2">
-                      <h4 className="text-sm font-semibold text-slate-900">{ins.title}</h4>
-                      <span
-                        className={`shrink-0 text-[10px] font-medium border px-2 py-0.5 rounded-full ${
-                          CONFIDENCE_STYLE[ins.confidence] || CONFIDENCE_STYLE.Medium
-                        }`}
-                      >
-                        {ins.confidence}
-                      </span>
-                    </div>
-                    <p className="text-xs text-slate-700 leading-relaxed">{ins.summary}</p>
-
-                    {ins.revisionNote && (
-                      <div className="rounded-lg bg-indigo-50 border border-indigo-200 px-3 py-2 text-[11px] text-indigo-800">
-                        {ins.revisionNote}
-                      </div>
-                    )}
-
-                    <div className="space-y-1.5 pt-1">
-                      {ins.evidence.map((ev, idx) => (
-                        <div
-                          key={idx}
-                          className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-[11px] text-slate-600"
-                        >
-                          &ldquo;{ev.quote}&rdquo;{" "}
-                          <span className="text-slate-400">
-                            — {ev.source} ({ev.date})
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-
-                    <p className="text-[11px] italic text-slate-500">
-                      Honesty note: {ins.evidenceNote}
-                    </p>
-                  </div>
-
-                  <div className="pt-2 border-t border-slate-100">
-                    {challengingId === ins.id ? (
-                      <div className="space-y-2">
-                        <textarea
-                          rows={2}
-                          aria-label={`Challenge insight: ${ins.title}`}
-                          value={challengeText}
-                          onChange={(e) => setChallengeText(e.target.value)}
-                          placeholder="Why do you disagree or what context is missing?"
-                          className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:border-indigo-500 focus:outline-none"
-                        />
-                        <div className="flex gap-2">
-                          <button
-                            onClick={() => handleChallengeSubmit(ins.id)}
-                            disabled={challengeBusy || !challengeText.trim()}
-                            className="rounded-lg bg-indigo-600 px-3 py-1 text-xs font-medium text-white disabled:opacity-50"
-                          >
-                            {challengeBusy ? "Re-evaluating..." : "Submit Challenge"}
-                          </button>
-                          <button
-                            onClick={() => {
-                              setChallengingId(null);
-                              setChallengeText("");
-                            }}
-                            className="rounded-lg border border-slate-200 px-3 py-1 text-xs text-slate-600"
-                          >
-                            Cancel
-                          </button>
-                        </div>
-                      </div>
-                    ) : (
-                      <button
-                        onClick={() => {
-                          setChallengingId(ins.id);
-                          setChallengeText("");
-                        }}
-                        className="text-xs font-medium text-indigo-600 hover:text-indigo-800"
-                      >
-                        Challenge / Refine
-                      </button>
-                    )}
-                  </div>
+      {analyzing ? (
+        <div className="space-y-5">
+          <StagedStatus steps={analyzeSteps} />
+          <div className="grid gap-4 md:grid-cols-2">
+            {[0, 1, 2, 3].map((i) => (
+              <Card key={i} className="space-y-4 p-5">
+                <div className="flex justify-between">
+                  <Skeleton className="h-4 w-1/2" />
+                  <Skeleton className="h-4 w-14" />
                 </div>
-              ))}
-            </div>
-          </section>
-        ))
+                <SkeletonText lines={3} />
+                <Skeleton className="h-10 w-full" />
+              </Card>
+            ))}
+          </div>
+        </div>
+      ) : insights.length === 0 ? (
+        <EmptyState
+          title="No insights yet"
+          body={
+            records.length === 0
+              ? "Add some entries first. The analysis needs something to read."
+              : `${records.length} entries are ready. Run the analysis to find patterns, turning points, and blind spots.`
+          }
+          action={
+            records.length === 0 ? (
+              <Button variant="secondary" size="sm" onClick={onGoToSources}>
+                Go to sources
+              </Button>
+            ) : (
+              <Button variant="primary" size="sm" onClick={onAnalyze}>
+                Analyze my year
+              </Button>
+            )
+          }
+        />
+      ) : (
+        (["pattern", "turning_point", "blind_spot"] as InsightCategory[]).map((cat) =>
+          groupedInsights[cat].length === 0 ? null : (
+            <section key={cat} className="space-y-3">
+              <div className="flex items-center gap-2">
+                <span className={cn("h-2 w-2 rounded-full", CATEGORY_META[cat].dot)} aria-hidden="true" />
+                <SectionTitle count={groupedInsights[cat].length}>{CATEGORY_META[cat].label}</SectionTitle>
+              </div>
+              <div className="grid gap-4 md:grid-cols-2">
+                {groupedInsights[cat].map((ins, i) => (
+                  <motion.article
+                    key={ins.id}
+                    layout
+                    initial={{ opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.28, delay: i * 0.04, ease: [0.2, 0.8, 0.2, 1] }}
+                    className="flex flex-col rounded-lg border border-line bg-surface"
+                  >
+                    <div className="flex-1 space-y-3 p-5">
+                      <div className="flex items-start justify-between gap-3">
+                        <h4 className="font-display text-lg leading-snug text-ink">{ins.title}</h4>
+                        <span className="pt-1">
+                          <ConfidenceMeter level={ins.confidence} />
+                        </span>
+                      </div>
+                      <p className="text-sm leading-relaxed text-ink-2">{ins.summary}</p>
+                      <label className="flex items-center gap-2 text-xs text-muted">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(ins.isPrivate)}
+                          onChange={(e) => handleTogglePrivate(ins.id, e.target.checked)}
+                          className="accent-private"
+                        />
+                        Private: keep out of the story
+                      </label>
+
+                      {ins.revisionNote && (
+                        <p className="rounded border-l-2 border-accent bg-accent-soft/60 px-3 py-2 text-xs text-ink-2">
+                          <span className="font-medium text-accent">Revised · </span>
+                          {ins.revisionNote}
+                        </p>
+                      )}
+
+                      <ul className="space-y-2 pt-1">
+                        {ins.evidence.map((ev, idx) => (
+                          <li key={idx}>
+                            <Citation citation={ev} records={records} />
+                          </li>
+                        ))}
+                      </ul>
+
+                      <p className="text-xs text-muted">
+                        <span className="font-medium text-ink-2">Honesty note: </span>
+                        {ins.evidenceNote}
+                      </p>
+                    </div>
+
+                    <div className="border-t border-line px-5 py-3">
+                      <AnimatePresence mode="wait" initial={false}>
+                        {challengingId === ins.id ? (
+                          <motion.div
+                            key="form"
+                            initial={{ opacity: 0, height: 0 }}
+                            animate={{ opacity: 1, height: "auto" }}
+                            exit={{ opacity: 0, height: 0 }}
+                            transition={{ duration: 0.2, ease: [0.2, 0.8, 0.2, 1] }}
+                            className="space-y-2 overflow-hidden"
+                          >
+                            <Textarea
+                              rows={2}
+                              autoFocus
+                              aria-label={`Challenge insight: ${ins.title}`}
+                              value={challengeText}
+                              onChange={(e) => setChallengeText(e.target.value)}
+                              placeholder="What's wrong, or what context is missing?"
+                            />
+                            <div className="flex gap-2">
+                              <Button
+                                variant="primary"
+                                size="sm"
+                                onClick={() => handleChallengeSubmit(ins.id)}
+                                loading={challengeBusy}
+                                disabled={!challengeText.trim()}
+                              >
+                                {challengeBusy ? "Re-evaluating" : "Submit challenge"}
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => {
+                                  setChallengingId(null);
+                                  setChallengeText("");
+                                }}
+                              >
+                                Cancel
+                              </Button>
+                            </div>
+                          </motion.div>
+                        ) : (
+                          <motion.div key="cta" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+                            <button
+                              onClick={() => {
+                                setChallengingId(ins.id);
+                                setChallengeText("");
+                              }}
+                              className="inline-flex items-center gap-1.5 text-xs font-medium text-accent transition-colors hover:text-accent-hover"
+                            >
+                              <MessageSquareWarning className="h-3.5 w-3.5" />
+                              Challenge this
+                            </button>
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
+                    </div>
+                  </motion.article>
+                ))}
+              </div>
+            </section>
+          )
+        )
       )}
     </div>
   );

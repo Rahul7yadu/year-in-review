@@ -34,6 +34,8 @@ export const records = pgTable("records", {
   text: text("text").notNull(),
   tags: jsonb("tags").$type<string[]>().notNull().default([]),
   isPrivate: boolean("is_private").notNull().default(false),
+  /** Model-scored, -2 (draining) to 2 (energizing). Null until analyzed. */
+  energy: integer("energy"),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
@@ -49,6 +51,7 @@ export const insights = pgTable("insights", {
   evidence: jsonb("evidence").$type<EvidenceCitation[]>().notNull().default([]),
   evidenceNote: text("evidence_note").notNull(),
   revisionNote: text("revision_note"),
+  isPrivate: boolean("is_private").notNull().default(false),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
@@ -88,6 +91,8 @@ export const stories = pgTable("stories", {
   turningPoints: jsonb("turning_points").$type<string[]>().notNull().default([]),
   lessonsLearned: jsonb("lessons_learned").$type<string[]>().notNull().default([]),
   outlook: text("outlook").notNull(),
+  /** Set only while the story is published at /s/[token]. */
+  shareToken: text("share_token").unique(),
   excludedPrivateRecords: integer("excluded_private_records").notNull().default(0),
   excludedPrivateInsights: integer("excluded_private_insights").notNull().default(0),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
