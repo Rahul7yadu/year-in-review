@@ -1,20 +1,33 @@
 "use client";
 
 import type { KeyboardEvent } from "react";
-import { BookOpen, FileText, MessageSquare, Sparkles, Target } from "lucide-react";
+import { motion } from "motion/react";
+import { Check } from "lucide-react";
+import { cn } from "@/components/ui";
 
 export type TabId = "sources" | "insights" | "chat" | "plan" | "story";
 
-const TABS: { id: TabId; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
-  { id: "sources", label: "1. Sources", icon: FileText },
-  { id: "insights", label: "2. Insights", icon: Sparkles },
-  { id: "chat", label: "3. Ask & Challenge", icon: MessageSquare },
-  { id: "plan", label: "4. Next-Year Plan", icon: Target },
-  { id: "story", label: "5. Shareable Story", icon: BookOpen },
+const TABS: { id: TabId; label: string }[] = [
+  { id: "sources", label: "Sources" },
+  { id: "insights", label: "Insights" },
+  { id: "chat", label: "Ask & challenge" },
+  { id: "plan", label: "Next-year plan" },
+  { id: "story", label: "Story" },
 ];
 
-/** WAI-ARIA tabs: arrow keys, Home, and End move between steps. */
-export function TabBar({ tab, onSelect }: { tab: TabId; onSelect: (id: TabId) => void }) {
+/**
+ * Workflow steps as a progress rail: done steps show a check, the current one carries a sliding underline.
+ * WAI-ARIA tabs: arrow keys, Home, and End move between steps.
+ */
+export function TabBar({
+  tab,
+  onSelect,
+  completed,
+}: {
+  tab: TabId;
+  onSelect: (id: TabId) => void;
+  completed: Record<TabId, boolean>;
+}) {
   function handleKeyDown(e: KeyboardEvent<HTMLElement>) {
     const current = TABS.findIndex((t) => t.id === tab);
     const targets: Record<string, number> = {
@@ -35,27 +48,50 @@ export function TabBar({ tab, onSelect }: { tab: TabId; onSelect: (id: TabId) =>
       role="tablist"
       aria-label="Workflow steps"
       onKeyDown={handleKeyDown}
-      className="max-w-6xl mx-auto px-4 flex gap-1 overflow-x-auto pb-2"
+      className="mx-auto flex max-w-content gap-1 overflow-x-auto px-4 sm:px-6 [scrollbar-width:none]"
     >
-      {TABS.map(({ id, label, icon: Icon }) => (
-        <button
-          key={id}
-          id={`tab-${id}`}
-          role="tab"
-          aria-selected={tab === id}
-          aria-controls={`panel-${id}`}
-          tabIndex={tab === id ? 0 : -1}
-          onClick={() => onSelect(id)}
-          className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition ${
-            tab === id
-              ? "bg-indigo-600 text-white shadow-sm"
-              : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
-          }`}
-        >
-          <Icon className="h-3.5 w-3.5" aria-hidden="true" />
-          {label}
-        </button>
-      ))}
+      {TABS.map(({ id, label }, i) => {
+        const active = tab === id;
+        const done = completed[id];
+        return (
+          <button
+            key={id}
+            id={`tab-${id}`}
+            role="tab"
+            aria-selected={active}
+            aria-controls={`panel-${id}`}
+            tabIndex={active ? 0 : -1}
+            onClick={() => onSelect(id)}
+            className={cn(
+              "group relative flex h-11 items-center gap-2 whitespace-nowrap px-3 text-sm transition-colors duration-fast",
+              active ? "text-ink" : "text-muted hover:text-ink"
+            )}
+          >
+            <span
+              aria-hidden="true"
+              className={cn(
+                "figure flex h-5 w-5 items-center justify-center rounded-full border text-[11px] transition-colors duration-base",
+                active
+                  ? "border-ink bg-ink text-bg"
+                  : done
+                  ? "border-success/40 bg-success/10 text-success"
+                  : "border-line-strong text-muted group-hover:border-muted"
+              )}
+            >
+              {done && !active ? <Check className="h-3 w-3" strokeWidth={2.5} /> : i + 1}
+            </span>
+            <span className={cn(active && "font-medium")}>{label}</span>
+            {done && <span className="sr-only">(done)</span>}
+            {active && (
+              <motion.span
+                layoutId="tab-underline"
+                className="absolute inset-x-2 -bottom-px h-[2px] rounded-full bg-ink"
+                transition={{ type: "spring", stiffness: 520, damping: 40 }}
+              />
+            )}
+          </button>
+        );
+      })}
     </nav>
   );
 }

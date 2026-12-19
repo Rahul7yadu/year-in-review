@@ -2,15 +2,136 @@
 @tailwind components;
 @tailwind utilities;
 
-body {
-  @apply bg-slate-50 text-slate-900 antialiased;
+/*
+ * Design tokens. Values are rgb channels so Tailwind opacity modifiers work (bg-accent/10).
+ * Light: warm paper neutrals with one ink-blue accent.
+ */
+:root {
+  --bg: 246 244 239;
+  --surface: 253 252 250;
+  --sunken: 239 236 229;
+  --line: 226 221 210;
+  --line-strong: 204 198 185;
+  --ink: 28 27 23;
+  --ink-2: 72 69 62;
+  --muted: 112 107 97;
+
+  --accent: 36 62 140;
+  --accent-hover: 27 48 112;
+  --accent-soft: 228 233 246;
+  --accent-fg: 255 255 255;
+
+  --pattern: 36 62 140;
+  --turning: 156 101 18;
+  --blind: 158 52 42;
+  --private: 122 48 92;
+  --success: 44 108 70;
+  --danger: 176 46 38;
+  --warn: 150 98 12;
+
+  color-scheme: light;
+}
+
+.dark {
+  --bg: 21 20 18;
+  --surface: 29 28 25;
+  --sunken: 37 36 32;
+  --line: 52 50 45;
+  --line-strong: 74 71 64;
+  --ink: 237 234 226;
+  --ink-2: 199 195 185;
+  --muted: 152 147 136;
+
+  --accent: 143 168 232;
+  --accent-hover: 168 189 242;
+  --accent-soft: 37 44 66;
+  --accent-fg: 16 20 36;
+
+  --pattern: 143 168 232;
+  --turning: 222 172 92;
+  --blind: 230 130 116;
+  --private: 214 140 186;
+  --success: 120 190 145;
+  --danger: 240 120 110;
+  --warn: 222 172 92;
+
+  color-scheme: dark;
+}
+
+@layer base {
+  body {
+    @apply bg-bg font-sans text-sm text-ink antialiased;
+    font-feature-settings: "ss01", "cv11";
+  }
+
+  ::selection {
+    @apply bg-accent/20;
+  }
+
+  :focus-visible {
+    @apply outline-none ring-2 ring-accent/60 ring-offset-2 ring-offset-bg;
+  }
+
+  code {
+    @apply rounded-sm bg-sunken px-1 py-px font-mono text-[0.92em];
+  }
+}
+
+@layer components {
+  /* Numbers line up in counters, dates, and charts. */
+  .figure {
+    @apply font-mono tabular-nums;
+  }
+
+  .eyebrow {
+    @apply font-mono text-xs uppercase tracking-[0.12em] text-muted;
+  }
+
+  .skeleton {
+    background: linear-gradient(
+      90deg,
+      rgb(var(--sunken)) 0%,
+      rgb(var(--line) / 0.7) 40%,
+      rgb(var(--sunken)) 80%
+    );
+    background-size: 200% 100%;
+    @apply animate-shimmer rounded;
+  }
+}
+
+/* Tab panels fade in whenever they become visible (display: none -> block restarts the animation). */
+[role="tabpanel"]:not([hidden]) {
+  @apply animate-fade-in;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 
 @media print {
   .no-print {
     display: none !important;
   }
+  :root,
+  .dark {
+    --bg: 255 255 255;
+    --surface: 255 255 255;
+    --ink: 0 0 0;
+    --ink-2: 40 40 40;
+    --line: 220 220 220;
+  }
   body {
     background: white !important;
+  }
+  .print-plain {
+    border: 0 !important;
+    padding: 0 !important;
+    box-shadow: none !important;
   }
 }

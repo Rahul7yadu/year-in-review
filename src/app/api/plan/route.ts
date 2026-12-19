@@ -2,10 +2,16 @@ import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db";
-import { insights, plans } from "@/db/schema";
+import { insights, plans, stories } from "@/db/schema";
 import { getSessionUser } from "@/lib/auth";
+import { lensNote } from "@/lib/prompt";
 import { generateStructuredJson, isGeminiConfigured } from "@/lib/gemini";
 import type { PlanTheme, QuarterlyCommitment } from "@/lib/types";
+
+const constraintsSchema = z.object({
+  hoursPerWeek: z.number().min(0).max(168).optional(),
+  fixed: z.string().trim().max(1000).optional(),
+});
 
 const savePlanSchema = z.object({
   themes: z.array(
@@ -15,6 +21,7 @@ const savePlanSchema = z.object({
       title: z.string(),
       rationale: z.string(),
       linkedInsightIds: z.array(z.string()),
+      isPrivate: z.boolean().optional(),
     })
   ),
   commitments: z.array(
@@ -23,7 +30,9 @@ const savePlanSchema = z.object({
       quarter: z.enum(["Q1", "Q2", "Q3", "Q4"]),
       title: z.string(),
       actionStep: z.string(),
+      done: z.boolean().optional(),
       linkedInsightIds: z.array(z.string()),
+      isPrivate: z.boolean().optional(),
     })
   ),
 });
@@ -43,6 +52,7 @@ export async function POST(req: Request) {
   try {
     const body = await req.json().catch(() => ({}));
     const requestedModel = typeof body?.model === "string" ? body.model : undefined;
+    const constraints = constraintsSchema.safeParse(body?.constraints ?? {});
     const db = getDb();
     const userInsights = await db
       .select()
@@ -67,15 +77,17 @@ Return strictly valid JSON:
   ]
 }
 Provide 3-6 themes (at least one keep, one stop, one start) and 3-5 realistic quarterly commitments.
+If "constraints" are given, the commitments must fit within those weekly hours in total and must not clash with the fixed commitments.
 Every theme and commitment MUST link back to at least one exact insight id from the input.`;
 
     const generated = await generateStructuredJson<{
       themes: PlanTheme[];
       commitments: QuarterlyCommitment[];
     }>(
-      systemInstruction,
+      systemInstruction + lensNote(req),
       JSON.stringify(
         {
+          constraints: constraints.success ? constraints.data : {},
           insights: userInsights.map((i) => ({
             id: i.id,
             category: i.category,
@@ -98,9 +110,25 @@ Every theme and commitment MUST link back to at least one exact insight id from 
         { status: 502 }
       );
     }
-    const { themes, commitments } = checked.data;
-
     const existing = await db.select().from(plans).where(eq(plans.userId, user.id));
+    // Keep private flags on items the model produced again under the same title.
+    const hidden = new Set(
+      [...(existing[0]?.themes ?? []), ...(existing[0]?.commitments ?? [])]
+        .filter((item) => item.isPrivate)
+        .map((item) => item.title.toLowerCase())
+    );
+    const keepPrivacy = <T extends { title: string }>(item: T) => ({
+      ...item,
+      isPrivate: hidden.has(item.title.toLowerCase()),
+    });
+    const themes = checked.data.themes.map(keepPrivacy);
+    const done = new Set(
+      (existing[0]?.commitments ?? []).filter((c) => c.done).map((c) => c.title.toLowerCase())
+    );
+    const commitments = checked.data.commitments.map((c) => ({
+      ...keepPrivacy(c),
+      done: done.has(c.title.toLowerCase()),
+    }));
     if (existing.length > 0) {
       const [updated] = await db
         .update(plans)
@@ -151,6 +179,12 @@ export async function PUT(req: Request) {
 
     const db = getDb();
     const existing = await db.select().from(plans).where(eq(plans.userId, user.id));
+    // A saved story may include a commitment that is only now private.
+    const wasPrivate = new Set((existing[0]?.commitments ?? []).filter((c) => c.isPrivate).map((c) => c.id));
+    const storyDiscarded = parsed.data.commitments.some((c) => c.isPrivate && !wasPrivate.has(c.id));
+    if (storyDiscarded) {
+      await db.delete(stories).where(eq(stories.userId, user.id));
+    }
     if (existing.length > 0) {
       const [updated] = await db
         .update(plans)
@@ -162,6 +196,7 @@ export async function PUT(req: Request) {
         .where(eq(plans.userId, user.id))
         .returning();
       return NextResponse.json({
+        storyDiscarded,
         plan: {
           themes: updated.themes,
           commitments: updated.commitments,
@@ -180,6 +215,7 @@ export async function PUT(req: Request) {
       .returning();
 
     return NextResponse.json({
+      storyDiscarded,
       plan: {
         themes: created.themes,
         commitments: created.commitments,

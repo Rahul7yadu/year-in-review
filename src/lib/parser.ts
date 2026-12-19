@@ -87,7 +87,19 @@ function extractInlineTags(text: string): string[] {
   return Array.from(new Set(matches.map((m) => m.slice(1).toLowerCase())));
 }
 
-export function parseCsv(content: string, sourceLabel: string): {
+/** Column indexes chosen by the user when header detection misses. */
+export interface CsvMapping {
+  date?: number;
+  text?: number;
+}
+
+/** Header cells of a CSV file, for the column mapping dropdowns. */
+export function csvHeaders(content: string): string[] {
+  const first = content.split(/\r?\n/).find((l) => l.trim());
+  return first ? splitCsvLine(first.trim()) : [];
+}
+
+export function parseCsv(content: string, sourceLabel: string, mapping: CsvMapping = {}): {
   records: ParsedRecordInput[];
   warnings: string[];
 } {
@@ -102,8 +114,8 @@ export function parseCsv(content: string, sourceLabel: string): {
   }
 
   const headers = splitCsvLine(lines[0]).map((h) => h.toLowerCase());
-  const dateIdx = headers.findIndex((h) => h.includes("date") || h.includes("day") || h.includes("start"));
-  const textIdx = headers.findIndex(
+  const dateIdx = mapping.date ?? headers.findIndex((h) => h.includes("date") || h.includes("day") || h.includes("start"));
+  const textIdx = mapping.text ?? headers.findIndex(
     (h) =>
       h.includes("text") ||
       h.includes("note") ||
@@ -117,7 +129,8 @@ export function parseCsv(content: string, sourceLabel: string): {
   const tagIdx = headers.findIndex((h) => h.includes("tag") || h.includes("category"));
   const privateIdx = headers.findIndex((h) => h.includes("private"));
 
-  const hasHeader = dateIdx !== -1 || textIdx !== -1 || tagIdx !== -1;
+  const mapped = mapping.date !== undefined || mapping.text !== undefined;
+  const hasHeader = mapped || dateIdx !== -1 || textIdx !== -1 || tagIdx !== -1;
   const startRow = hasHeader ? 1 : 0;
 
   const records: ParsedRecordInput[] = [];
@@ -128,7 +141,9 @@ export function parseCsv(content: string, sourceLabel: string): {
 
       const rawDate = hasHeader && dateIdx !== -1 ? cols[dateIdx] : cols[0];
       const text =
-        hasHeader && textIdx !== -1
+        mapping.text !== undefined
+          ? cols[mapping.text] ?? ""
+          : hasHeader && textIdx !== -1
           ? cols.filter((_, idx) => idx !== dateIdx && idx !== privateIdx).join(" — ")
           : cols.join(" — ");
 
@@ -281,10 +296,11 @@ export function parsePlainText(content: string, sourceLabel: string): {
  */
 export function parseInputContent(
   content: string,
-  filenameOrSource: string
+  filenameOrSource: string,
+  mapping?: CsvMapping
 ): { records: ParsedRecordInput[]; warnings: string[] } {
   const lower = filenameOrSource.toLowerCase();
-  if (lower.endsWith(".csv")) return parseCsv(content, filenameOrSource);
+  if (lower.endsWith(".csv")) return parseCsv(content, filenameOrSource, mapping);
   if (lower.endsWith(".ics")) return parseIcs(content, filenameOrSource);
   if (lower.endsWith(".json")) return parseJsonRecords(content, filenameOrSource);
   return parsePlainText(content, filenameOrSource);
