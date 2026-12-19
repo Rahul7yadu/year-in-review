@@ -1,20 +1,28 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MotionConfig } from "motion/react";
 import { AlertTriangle, LogOut, Monitor, Moon, Settings2, Sun } from "lucide-react";
 import type { WorkspaceState } from "@/lib/types";
 import { DEFAULT_GEMINI_MODEL, SUPPORTED_MODELS } from "@/lib/models";
 import { cn, Label, Popover, Select, Toast, type ToastMessage } from "./ui";
 import { useTheme, type ThemePref } from "./ui/theme";
-import { ChatTab } from "./analyst/ChatTab";
-import { InsightsTab } from "./analyst/InsightsTab";
+import { ChatTab as ChatTabView } from "./analyst/ChatTab";
+import { InsightsTab as InsightsTabView } from "./analyst/InsightsTab";
 import { NextStep } from "./analyst/NextStep";
-import { PlanTab } from "./analyst/PlanTab";
-import { SourcesTab } from "./analyst/SourcesTab";
-import { StoryTab } from "./analyst/StoryTab";
+import { PlanTab as PlanTabView } from "./analyst/PlanTab";
+import { SourcesTab as SourcesTabView } from "./analyst/SourcesTab";
+import { StoryTab as StoryTabView } from "./analyst/StoryTab";
 import { TabBar, type TabId } from "./analyst/TabBar";
 import type { Notify } from "./analyst/shared";
+
+// All five panels stay mounted while hidden. With stable props from the parent, memo stops the
+// four hidden ones re-rendering on every tab switch, toast, or unrelated state change.
+const SourcesTab = memo(SourcesTabView);
+const InsightsTab = memo(InsightsTabView);
+const ChatTab = memo(ChatTabView);
+const PlanTab = memo(PlanTabView);
+const StoryTab = memo(StoryTabView);
 
 const MODEL_STORAGE_KEY = "yir_selected_model";
 
@@ -88,9 +96,12 @@ export function YearAnalystApp({ initialState, onLogout }: YearAnalystAppProps) 
   }, []);
   const clearBanner = useCallback(() => setToast(null), []);
 
-  const notify: Notify = { showError, showInfo, clearBanner };
+  const notify = useMemo<Notify>(() => ({ showError, showInfo, clearBanner }), [showError, showInfo, clearBanner]);
+  const discardStory = useCallback(() => setStory(null), []);
+  const goToSources = useCallback(() => setTab("sources"), []);
+  const goToInsights = useCallback(() => setTab("insights"), []);
 
-  async function handleAnalyze() {
+  const handleAnalyze = useCallback(async () => {
     setAnalyzing(true);
     setToast(null);
     setTab("insights");
@@ -110,20 +121,23 @@ export function YearAnalystApp({ initialState, onLogout }: YearAnalystAppProps) 
     } finally {
       setAnalyzing(false);
     }
-  }
+  }, [selectedModel, showError, showInfo]);
 
   async function handleLogoutClick() {
     await fetch("/api/auth/logout", { method: "POST" });
     onLogout();
   }
 
-  const completed: Record<TabId, boolean> = {
-    sources: records.length > 0,
-    insights: insights.length > 0,
-    chat: messages.length > 0,
-    plan: plan !== null,
-    story: story !== null,
-  };
+  const completed = useMemo<Record<TabId, boolean>>(
+    () => ({
+      sources: records.length > 0,
+      insights: insights.length > 0,
+      chat: messages.length > 0,
+      plan: plan !== null,
+      story: story !== null,
+    }),
+    [records.length, insights.length, messages.length, plan, story]
+  );
 
   return (
     <MotionConfig reducedMotion="user">
@@ -238,11 +252,11 @@ export function YearAnalystApp({ initialState, onLogout }: YearAnalystAppProps) 
 
           {/* All panels stay mounted so drafts and busy flags survive tab switches. */}
           <div role="tabpanel" id="panel-sources" aria-labelledby="tab-sources" hidden={tab !== "sources"}>
-            <SourcesTab records={records} setRecords={setRecords} analyzing={analyzing} onAnalyze={handleAnalyze} hasStory={story !== null} onStoryDiscarded={() => setStory(null)} {...notify} />
+            <SourcesTab records={records} setRecords={setRecords} analyzing={analyzing} onAnalyze={handleAnalyze} hasStory={story !== null} onStoryDiscarded={discardStory} {...notify} />
           </div>
 
           <div role="tabpanel" id="panel-insights" aria-labelledby="tab-insights" hidden={tab !== "insights"}>
-            <InsightsTab onStoryDiscarded={() => setStory(null)} records={records} insights={insights} setInsights={setInsights} analyzing={analyzing} onAnalyze={handleAnalyze} onGoToSources={() => setTab("sources")} selectedModel={selectedModel} {...notify} />
+            <InsightsTab onStoryDiscarded={discardStory} records={records} insights={insights} setInsights={setInsights} analyzing={analyzing} onAnalyze={handleAnalyze} onGoToSources={goToSources} selectedModel={selectedModel} {...notify} />
           </div>
 
           <div role="tabpanel" id="panel-chat" aria-labelledby="tab-chat" hidden={tab !== "chat"}>
@@ -250,7 +264,7 @@ export function YearAnalystApp({ initialState, onLogout }: YearAnalystAppProps) 
           </div>
 
           <div role="tabpanel" id="panel-plan" aria-labelledby="tab-plan" hidden={tab !== "plan"}>
-            <PlanTab onStoryDiscarded={() => setStory(null)} plan={plan} setPlan={setPlan} insights={insights} selectedModel={selectedModel} onGoToInsights={() => setTab("insights")} {...notify} />
+            <PlanTab onStoryDiscarded={discardStory} plan={plan} setPlan={setPlan} insights={insights} selectedModel={selectedModel} onGoToInsights={goToInsights} {...notify} />
           </div>
 
           <div role="tabpanel" id="panel-story" aria-labelledby="tab-story" hidden={tab !== "story"}>

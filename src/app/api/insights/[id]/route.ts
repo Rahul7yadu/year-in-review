@@ -4,18 +4,17 @@ import { z } from "zod";
 import { getDb } from "@/db";
 import { insights, stories } from "@/db/schema";
 import { getSessionUser } from "@/lib/auth";
+import { jsonError, readJson, serverError, unauthorized } from "@/lib/http";
 
 const updateSchema = z.object({ isPrivate: z.boolean() });
 
+/** Locks or unlocks one insight. */
 export async function PATCH(req: Request, context: { params: Promise<{ id: string }> }) {
   const user = await getSessionUser();
-  if (!user) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
-  const parsed = updateSchema.safeParse(await req.json().catch(() => null));
-  if (!parsed.success) {
-    return NextResponse.json({ error: "Invalid update payload" }, { status: 400 });
-  }
+  if (!user) return unauthorized();
+
+  const parsed = updateSchema.safeParse(await readJson(req));
+  if (!parsed.success) return jsonError("Invalid update payload", 400);
 
   try {
     const { id } = await context.params;
@@ -30,12 +29,9 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
       ? (await db.batch([update, db.delete(stories).where(eq(stories.userId, user.id))]))[0]
       : await update;
 
-    if (!updated) {
-      return NextResponse.json({ error: "Insight not found" }, { status: 404 });
-    }
+    if (!updated) return jsonError("Insight not found", 404);
     return NextResponse.json({ ok: true });
   } catch (err) {
-    console.error("PATCH insight error:", err);
-    return NextResponse.json({ error: "Failed to update insight." }, { status: 500 });
+    return serverError("PATCH insight error", err, "Failed to update insight.");
   }
 }

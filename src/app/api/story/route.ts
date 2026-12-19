@@ -8,6 +8,8 @@ import { lensNote } from "@/lib/prompt";
 import { generateStructuredJson, isGeminiConfigured } from "@/lib/gemini";
 import type { StoryChapter } from "@/lib/types";
 import { shareableScope } from "@/lib/evidence";
+import { geminiUnavailable, jsonError, readJson, requestedModel, serverError, unauthorized } from "@/lib/http";
+import { toStory } from "@/lib/serialize";
 
 interface StoryPayload {
   headline: string;
@@ -20,24 +22,16 @@ interface StoryPayload {
 
 export async function POST(req: Request) {
   const user = await getSessionUser();
-  if (!user) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
-  if (!isGeminiConfigured()) {
-    return NextResponse.json(
-      { error: "GEMINI_API_KEY is not configured in .env.local." },
-      { status: 503 }
-    );
-  }
+  if (!user) return unauthorized();
+  if (!isGeminiConfigured()) return geminiUnavailable();
 
   try {
-    const body = await req.json().catch(() => ({}));
-    const requestedModel = typeof body?.model === "string" ? body.model : undefined;
+    const model = requestedModel(await readJson(req));
     const db = getDb();
-    const [allRecords, allInsights, userPlans] = await Promise.all([
+    const [allRecords, allInsights, [planRow]] = await Promise.all([
       db.select().from(records).where(eq(records.userId, user.id)),
       db.select().from(insights).where(eq(insights.userId, user.id)),
-      db.select().from(plans).where(eq(plans.userId, user.id)),
+      db.select({ commitments: plans.commitments }).from(plans).where(eq(plans.userId, user.id)).limit(1),
     ]);
 
     // HARD PRIVACY FILTER: applied before anything is sent to Gemini.
@@ -46,13 +40,9 @@ export async function POST(req: Request) {
     const excludedPrivateInsights = allInsights.length - safeInsights.length;
 
     if (publicRecords.length === 0) {
-      return NextResponse.json(
-        { error: "No non-private records are available to generate a shareable story." },
-        { status: 400 }
-      );
+      return jsonError("No non-private records are available to generate a shareable story.", 400);
     }
 
-    const planRow = userPlans[0] ?? null;
     const safeInsightIds = new Set(safeInsights.map((i) => i.id));
     const safeCommitments = planRow
       ? planRow.commitments.filter(
@@ -92,11 +82,9 @@ Return strictly valid JSON:
             summary: i.summary,
           })),
           safeCommitments,
-        },
-        null,
-        2
+        }
       ),
-      requestedModel
+      model
     );
 
     const storyData = {
@@ -112,32 +100,16 @@ Return strictly valid JSON:
       shareToken: null,
     };
 
-    const existing = await db.select().from(stories).where(eq(stories.userId, user.id));
-    if (existing.length > 0) {
-      const [updated] = await db
-        .update(stories)
-        .set({ ...storyData, updatedAt: new Date() })
-        .where(eq(stories.userId, user.id))
-        .returning();
-      return NextResponse.json({
-        story: { ...storyData, updatedAt: updated.updatedAt.toISOString() },
-      });
-    }
-
-    const [created] = await db
+    // One statement: insert the user's story or replace the existing one.
+    const [saved] = await db
       .insert(stories)
       .values({ userId: user.id, ...storyData })
+      .onConflictDoUpdate({ target: stories.userId, set: { ...storyData, updatedAt: new Date() } })
       .returning();
 
-    return NextResponse.json({
-      story: { ...storyData, updatedAt: created.updatedAt.toISOString() },
-    });
+    return NextResponse.json({ story: toStory(saved) });
   } catch (err) {
-    console.error("Story error:", err);
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to generate story." },
-      { status: 500 }
-    );
+    return serverError("Story error", err, "Failed to generate story.", true);
   }
 }
 
@@ -146,27 +118,24 @@ const chapterSchema = z.object({ index: z.number().int().min(0), isPrivate: z.bo
 /** Hides or restores one chapter in the saved story. */
 export async function PATCH(req: Request) {
   const user = await getSessionUser();
-  if (!user) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
-  const parsed = chapterSchema.safeParse(await req.json().catch(() => null));
-  if (!parsed.success) {
-    return NextResponse.json({ error: "Invalid chapter update" }, { status: 400 });
-  }
+  if (!user) return unauthorized();
+  const parsed = chapterSchema.safeParse(await readJson(req));
+  if (!parsed.success) return jsonError("Invalid chapter update", 400);
 
   try {
     const db = getDb();
-    const [story] = await db.select().from(stories).where(eq(stories.userId, user.id));
-    if (!story?.chapters[parsed.data.index]) {
-      return NextResponse.json({ error: "Chapter not found" }, { status: 404 });
-    }
+    const [story] = await db
+      .select({ chapters: stories.chapters })
+      .from(stories)
+      .where(eq(stories.userId, user.id))
+      .limit(1);
+    if (!story?.chapters[parsed.data.index]) return jsonError("Chapter not found", 404);
     const chapters = story.chapters.map((c, i) =>
       i === parsed.data.index ? { ...c, isPrivate: parsed.data.isPrivate } : c
     );
     await db.update(stories).set({ chapters }).where(eq(stories.userId, user.id));
     return NextResponse.json({ chapters });
   } catch (err) {
-    console.error("Update chapter error:", err);
-    return NextResponse.json({ error: "Failed to update the chapter." }, { status: 500 });
+    return serverError("Update chapter error", err, "Failed to update the chapter.");
   }
 }

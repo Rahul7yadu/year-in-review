@@ -8,6 +8,10 @@ import { fitRecords, lensNote } from "@/lib/prompt";
 import { generateStructuredJson, isGeminiConfigured } from "@/lib/gemini";
 import type { ConfidenceLevel, EvidenceCitation } from "@/lib/types";
 import { applyConfidenceFloor, groundCitations } from "@/lib/evidence";
+import { firstIssue, geminiUnavailable, jsonError, readJson, serverError, unauthorized } from "@/lib/http";
+import { toInsight } from "@/lib/serialize";
+
+const VALID_CONFIDENCE = new Set<ConfidenceLevel>(["High", "Medium", "Low"]);
 
 const challengeSchema = z.object({
   feedback: z.string().trim().min(2, "Enter your feedback or challenge.").max(1000),
@@ -28,41 +32,25 @@ export async function POST(
   context: { params: Promise<{ id: string }> }
 ) {
   const user = await getSessionUser();
-  if (!user) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
-  if (!isGeminiConfigured()) {
-    return NextResponse.json(
-      { error: "GEMINI_API_KEY is not configured in .env.local." },
-      { status: 503 }
-    );
-  }
+  if (!user) return unauthorized();
+  if (!isGeminiConfigured()) return geminiUnavailable();
+
+  const parsed = challengeSchema.safeParse(await readJson(req));
+  if (!parsed.success) return jsonError(firstIssue(parsed.error, "Invalid challenge"), 400);
 
   try {
     const { id } = await context.params;
-    const body = await req.json();
-    const parsed = challengeSchema.safeParse(body);
-    if (!parsed.success) {
-      return NextResponse.json(
-        { error: parsed.error.issues[0]?.message || "Invalid challenge" },
-        { status: 400 }
-      );
-    }
-
     const db = getDb();
-    const [existing] = await db
-      .select()
-      .from(insights)
-      .where(and(eq(insights.id, id), eq(insights.userId, user.id)));
+    const [[existing], userRecords] = await Promise.all([
+      db
+        .select()
+        .from(insights)
+        .where(and(eq(insights.id, id), eq(insights.userId, user.id)))
+        .limit(1),
+      db.select().from(records).where(eq(records.userId, user.id)),
+    ]);
 
-    if (!existing) {
-      return NextResponse.json({ error: "Insight not found" }, { status: 404 });
-    }
-
-    const userRecords = await db
-      .select()
-      .from(records)
-      .where(eq(records.userId, user.id));
+    if (!existing) return jsonError("Insight not found", 404);
 
     const formattedRecords = fitRecords(userRecords.map((r) => ({
       recordId: r.id,
@@ -98,18 +86,15 @@ Return strictly valid JSON:
           },
           userChallenge: parsed.data.feedback,
           records: formattedRecords,
-        },
-        null,
-        2
+        }
       ),
       parsed.data.model
     );
 
-    const validConfidence = new Set<ConfidenceLevel>(["High", "Medium", "Low"]);
     const evidence = groundCitations(revised.evidence, userRecords, 3);
     const floored = applyConfidenceFloor(
       {
-        confidence: validConfidence.has(revised.confidence) ? revised.confidence : existing.confidence,
+        confidence: VALID_CONFIDENCE.has(revised.confidence) ? revised.confidence : existing.confidence,
         evidence: evidence.length > 0 ? evidence : existing.evidence,
         evidenceNote: String(revised.evidenceNote || existing.evidenceNote).slice(0, 600),
       },
@@ -129,25 +114,8 @@ Return strictly valid JSON:
       .where(and(eq(insights.id, id), eq(insights.userId, user.id)))
       .returning();
 
-    return NextResponse.json({
-      insight: {
-        id: updated.id,
-        category: updated.category,
-        title: updated.title,
-        summary: updated.summary,
-        confidence: updated.confidence,
-        evidence: updated.evidence,
-        evidenceNote: updated.evidenceNote,
-        revisionNote: updated.revisionNote,
-        isPrivate: updated.isPrivate,
-        updatedAt: updated.updatedAt.toISOString(),
-      },
-    });
+    return NextResponse.json({ insight: toInsight(updated) });
   } catch (err) {
-    console.error("Challenge insight error:", err);
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to refine insight." },
-      { status: 500 }
-    );
+    return serverError("Challenge insight error", err, "Failed to refine insight.", true);
   }
 }

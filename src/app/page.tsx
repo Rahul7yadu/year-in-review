@@ -1,10 +1,20 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { AuthScreen } from "@/components/AuthScreen";
-import { YearAnalystApp } from "@/components/YearAnalystApp";
-import { Skeleton, SkeletonText } from "@/components/ui";
+import dynamic from "next/dynamic";
+// Direct import: the ui barrel would pull motion into the first-load bundle.
+import { Skeleton, SkeletonText } from "@/components/ui/Skeleton";
 import type { AuthUser, WorkspaceState } from "@/lib/types";
+
+// Split per screen: a signed-out visitor never downloads the workspace bundle, and a
+// returning user never downloads the sign-in form.
+const AuthScreen = dynamic(() => import("@/components/AuthScreen").then((m) => m.AuthScreen), {
+  loading: () => <WorkspaceSkeleton />,
+});
+const YearAnalystApp = dynamic(
+  () => import("@/components/YearAnalystApp").then((m) => m.YearAnalystApp),
+  { loading: () => <WorkspaceSkeleton /> }
+);
 
 export default function HomePage() {
   const [loading, setLoading] = useState(true);
@@ -15,22 +25,16 @@ export default function HomePage() {
   async function loadWorkspace() {
     setLoading(true);
     try {
-      const meRes = await fetch("/api/auth/me");
+      // Both in parallel: the workspace answers 401 when signed out, so waiting on /me first
+      // would only add a round trip.
+      const [meRes, wsRes] = await Promise.all([fetch("/api/auth/me"), fetch("/api/workspace")]);
       const meData = await meRes.json();
       setHasDatabase(Boolean(meData.envStatus?.hasDatabase));
-
-      if (!meData.user) {
-        setUser(null);
-        setWorkspace(null);
-        return;
-      }
-
-      setUser(meData.user);
-      const wsRes = await fetch("/api/workspace");
-      if (wsRes.ok) {
-        const wsData = (await wsRes.json()) as WorkspaceState;
-        setWorkspace(wsData);
-      }
+      setUser(meData.user ?? null);
+      setWorkspace(meData.user && wsRes.ok ? ((await wsRes.json()) as WorkspaceState) : null);
+    } catch {
+      setUser(null);
+      setWorkspace(null);
     } finally {
       setLoading(false);
     }

@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
-import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { getDb, isDatabaseConfigured } from "@/db";
 import { users } from "@/db/schema";
 import { setSessionCookie } from "@/lib/auth";
+import { databaseUnavailable, firstIssue, jsonError, readJson, serverError } from "@/lib/http";
 
 const registerSchema = z.object({
   name: z.string().trim().min(1, "Name is required").max(80),
@@ -13,47 +13,25 @@ const registerSchema = z.object({
 });
 
 export async function POST(req: Request) {
-  if (!isDatabaseConfigured()) {
-    return NextResponse.json(
-      { error: "DATABASE_URL is not configured in .env.local." },
-      { status: 503 }
-    );
-  }
+  if (!isDatabaseConfigured()) return databaseUnavailable();
+
+  const parsed = registerSchema.safeParse(await readJson(req));
+  if (!parsed.success) return jsonError(firstIssue(parsed.error, "Invalid input"), 400);
 
   try {
-    const body = await req.json();
-    const parsed = registerSchema.safeParse(body);
-    if (!parsed.success) {
-      return NextResponse.json(
-        { error: parsed.error.issues[0]?.message || "Invalid input" },
-        { status: 400 }
-      );
-    }
-
-    const db = getDb();
-    const email = parsed.data.email.toLowerCase();
-    const existing = await db.select({ id: users.id }).from(users).where(eq(users.email, email));
-    if (existing.length > 0) {
-      return NextResponse.json(
-        { error: "An account with this email already exists." },
-        { status: 409 }
-      );
-    }
-
     const passwordHash = await bcrypt.hash(parsed.data.password, 10);
-    const [created] = await db
+    // The unique email constraint decides, so two concurrent sign-ups cannot both win.
+    const [created] = await getDb()
       .insert(users)
-      .values({
-        name: parsed.data.name,
-        email,
-        passwordHash,
-      })
+      .values({ name: parsed.data.name, email: parsed.data.email.toLowerCase(), passwordHash })
+      .onConflictDoNothing({ target: users.email })
       .returning({ id: users.id, email: users.email, name: users.name });
+
+    if (!created) return jsonError("An account with this email already exists.", 409);
 
     await setSessionCookie(created);
     return NextResponse.json({ user: created }, { status: 201 });
   } catch (err) {
-    console.error("Register error:", err);
-    return NextResponse.json({ error: "Failed to create account." }, { status: 500 });
+    return serverError("Register error", err, "Failed to create account.");
   }
 }

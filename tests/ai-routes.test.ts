@@ -3,7 +3,7 @@ import { POST as analyze } from "@/app/api/analyze/route";
 import { POST as chat } from "@/app/api/chat/route";
 import { POST as challenge } from "@/app/api/insights/[id]/challenge/route";
 import { POST as plan } from "@/app/api/plan/route";
-import { chatMessages, insights, records } from "@/db/schema";
+import { chatMessages, insights, plans, records } from "@/db/schema";
 
 const rows = new Map<unknown, unknown[]>();
 const generate = vi.fn();
@@ -18,6 +18,7 @@ vi.mock("@/db", () => {
   const query = (result: unknown[]) =>
     Object.assign(Promise.resolve(result), {
       orderBy: () => ({ limit: async () => [...result] }),
+      limit: async () => result,
       returning: async () => result,
     });
   const saved = (v: object) => ({ id: "new", createdAt: new Date(), updatedAt: new Date(), ...v });
@@ -27,7 +28,8 @@ vi.mock("@/db", () => {
       insert: () => ({
         values: (v: object | object[]) => {
           written.push(v);
-          return { returning: async () => [v].flat().map(saved) };
+          const returning = async () => [v].flat().map(saved);
+          return { returning, onConflictDoUpdate: () => ({ returning }) };
         },
       }),
       update: () => ({ set: (v: object) => ({ where: () => query([saved(v)]) }) }),
@@ -92,6 +94,23 @@ describe("AI routes", () => {
     const res = await plan(post({ constraints: { hoursPerWeek: 5 } }));
     expect(res.status).toBe(502);
     expect(written).toEqual([]);
-    expect(generate.mock.calls[0][1]).toContain('"hoursPerWeek": 5');
+    expect(generate.mock.calls[0][1]).toContain('"hoursPerWeek":5');
+  });
+
+  it("plan regeneration keeps private and done flags on repeated titles", async () => {
+    rows.set(insights, [{ id: "i" }]);
+    rows.set(plans, [
+      {
+        themes: [{ id: "t", kind: "keep", title: "Deep Work", rationale: "r", linkedInsightIds: ["i"], isPrivate: true }],
+        commitments: [{ id: "c", quarter: "Q1", title: "Walk", actionStep: "a", linkedInsightIds: ["i"], done: true }],
+      },
+    ]);
+    generate.mockResolvedValue({
+      themes: [{ id: "t1", kind: "keep", title: "deep work", rationale: "r", linkedInsightIds: ["i"] }],
+      commitments: [{ id: "c1", quarter: "Q2", title: "walk", actionStep: "a", linkedInsightIds: ["i"] }],
+    });
+    const { plan: saved } = await (await plan(post({}))).json();
+    expect(saved.themes[0].isPrivate).toBe(true);
+    expect(saved.commitments[0]).toMatchObject({ done: true, isPrivate: false });
   });
 });

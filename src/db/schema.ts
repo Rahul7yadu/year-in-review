@@ -6,6 +6,7 @@ import {
   uuid,
   jsonb,
   integer,
+  index,
 } from "drizzle-orm/pg-core";
 import type {
   EvidenceCitation,
@@ -24,6 +25,8 @@ export const users = pgTable("users", {
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
+// Every per-user query filters on user_id; Postgres does not index foreign keys itself.
+// plans and stories are covered by their unique user_id constraint.
 export const records = pgTable("records", {
   id: uuid("id").defaultRandom().primaryKey(),
   userId: uuid("user_id")
@@ -37,7 +40,7 @@ export const records = pgTable("records", {
   /** Model-scored, -2 (draining) to 2 (energizing). Null until analyzed. */
   energy: integer("energy"),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-});
+}, (t) => [index("records_user_id_date_idx").on(t.userId, t.date)]);
 
 export const insights = pgTable("insights", {
   id: uuid("id").defaultRandom().primaryKey(),
@@ -54,7 +57,7 @@ export const insights = pgTable("insights", {
   isPrivate: boolean("is_private").notNull().default(false),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-});
+}, (t) => [index("insights_user_id_created_at_idx").on(t.userId, t.createdAt)]);
 
 export const chatMessages = pgTable("chat_messages", {
   id: uuid("id").defaultRandom().primaryKey(),
@@ -66,7 +69,7 @@ export const chatMessages = pgTable("chat_messages", {
   citations: jsonb("citations").$type<EvidenceCitation[]>().notNull().default([]),
   evidenceNote: text("evidence_note"),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-});
+}, (t) => [index("chat_messages_user_id_created_at_idx").on(t.userId, t.createdAt)]);
 
 export const plans = pgTable("plans", {
   id: uuid("id").defaultRandom().primaryKey(),

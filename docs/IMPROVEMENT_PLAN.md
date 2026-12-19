@@ -19,3 +19,4 @@ Order: 1 → 2 → 3 → 4 → 5 → 6 → 7 → 10 → 11 → 12 → 13 → 8 �
 - [x] **13. Docs and cleanup.** README (setup, env, demo path, architecture). Move `raw-*.json` to `docs/eval/` or gitignore.
 - [x] **14. Re-check checklist** in `docs/PROBLEM.md`; every item links to working code.
 - [x] **15. Final gates:** typecheck, test, build all pass.
+- [x] **16. Code quality and efficiency pass.** Shared `lib/http.ts` and `lib/serialize.ts` replace per-route copies. Per-user indexes. Plan/story upserts. Analyze writes in one transaction. Cached Gemini client, compact prompt JSON. Parallel initial fetch, per-screen code splitting, memoized tab panels.

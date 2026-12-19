@@ -12,8 +12,19 @@ vi.mock("@/lib/gemini", () => ({
 }));
 vi.mock("@/db", () => ({
   getDb: () => ({
-    select: () => ({ from: (table: unknown) => ({ where: async () => rows.get(table) ?? [] }) }),
-    insert: () => ({ values: () => ({ returning: async () => [{ updatedAt: new Date() }] }) }),
+    select: () => ({
+      from: (table: unknown) => ({
+        where: () => {
+          const result = rows.get(table) ?? [];
+          return Object.assign(Promise.resolve(result), { limit: async () => result });
+        },
+      }),
+    }),
+    insert: () => ({
+      values: (v: object) => ({
+        onConflictDoUpdate: () => ({ returning: async () => [{ ...v, updatedAt: new Date() }] }),
+      }),
+    }),
   }),
 }));
 

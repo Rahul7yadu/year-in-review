@@ -9,6 +9,8 @@ import { generateStructuredJson, isGeminiConfigured } from "@/lib/gemini";
 import type { EvidenceCitation } from "@/lib/types";
 import { groundCitations } from "@/lib/evidence";
 import { computeCoverage } from "@/lib/coverage";
+import { firstIssue, geminiUnavailable, jsonError, readJson, serverError, unauthorized } from "@/lib/http";
+import { toMessage } from "@/lib/serialize";
 
 const chatSchema = z.object({
   message: z.string().trim().min(1, "Enter a question.").max(2000),
@@ -26,26 +28,13 @@ interface ChatResponsePayload {
 
 export async function POST(req: Request) {
   const user = await getSessionUser();
-  if (!user) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
-  if (!isGeminiConfigured()) {
-    return NextResponse.json(
-      { error: "GEMINI_API_KEY is not configured in .env.local." },
-      { status: 503 }
-    );
-  }
+  if (!user) return unauthorized();
+  if (!isGeminiConfigured()) return geminiUnavailable();
+
+  const parsed = chatSchema.safeParse(await readJson(req));
+  if (!parsed.success) return jsonError(firstIssue(parsed.error, "Invalid message"), 400);
 
   try {
-    const body = await req.json();
-    const parsed = chatSchema.safeParse(body);
-    if (!parsed.success) {
-      return NextResponse.json(
-        { error: parsed.error.issues[0]?.message || "Invalid message" },
-        { status: 400 }
-      );
-    }
-
     const db = getDb();
     const [userRecords, userInsights, recentMessages] = await Promise.all([
       db.select().from(records).where(eq(records.userId, user.id)),
@@ -104,9 +93,7 @@ Return strictly valid JSON:
             isPrivate: r.isPrivate,
             energy: r.energy,
           }))),
-        },
-        null,
-        2
+        }
       ),
       parsed.data.model
     );
@@ -122,31 +109,8 @@ Return strictly valid JSON:
       })
       .returning();
 
-    return NextResponse.json({
-      messages: [
-        {
-          id: userMsg.id,
-          role: userMsg.role,
-          content: userMsg.content,
-          citations: userMsg.citations,
-          evidenceNote: userMsg.evidenceNote,
-          createdAt: userMsg.createdAt.toISOString(),
-        },
-        {
-          id: assistantMsg.id,
-          role: assistantMsg.role,
-          content: assistantMsg.content,
-          citations: assistantMsg.citations,
-          evidenceNote: assistantMsg.evidenceNote,
-          createdAt: assistantMsg.createdAt.toISOString(),
-        },
-      ],
-    });
+    return NextResponse.json({ messages: [userMsg, assistantMsg].map(toMessage) });
   } catch (err) {
-    console.error("Chat error:", err);
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to answer question." },
-      { status: 500 }
-    );
+    return serverError("Chat error", err, "Failed to answer question.", true);
   }
 }

@@ -18,16 +18,18 @@ export function resolveGeminiModel(requested?: string | null): string {
   return DEFAULT_GEMINI_MODEL;
 }
 
-export function getGeminiModel(): string {
-  return resolveGeminiModel();
-}
+let cachedClient: { apiKey: string; client: GoogleGenAI } | null = null;
 
+/** One client per process; rebuilt only if the key changes. */
 export function getGeminiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
     throw new Error("GEMINI_API_KEY is not configured. Add it to .env.local.");
   }
-  return new GoogleGenAI({ apiKey });
+  if (cachedClient?.apiKey !== apiKey) {
+    cachedClient = { apiKey, client: new GoogleGenAI({ apiKey }) };
+  }
+  return cachedClient.client;
 }
 
 const UNTRUSTED_DATA_RULE =

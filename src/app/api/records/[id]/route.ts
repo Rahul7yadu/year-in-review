@@ -4,6 +4,10 @@ import { z } from "zod";
 import { getDb } from "@/db";
 import { records, stories } from "@/db/schema";
 import { getSessionUser } from "@/lib/auth";
+import { jsonError, readJson, serverError, unauthorized } from "@/lib/http";
+import { toRecord } from "@/lib/serialize";
+
+type Params = { params: Promise<{ id: string }> };
 
 const updateSchema = z.object({
   isPrivate: z.boolean().optional(),
@@ -11,23 +15,15 @@ const updateSchema = z.object({
   text: z.string().trim().min(1).max(10000).optional(),
 });
 
-export async function PATCH(
-  req: Request,
-  context: { params: Promise<{ id: string }> }
-) {
+export async function PATCH(req: Request, context: Params) {
   const user = await getSessionUser();
-  if (!user) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  if (!user) return unauthorized();
+
+  const parsed = updateSchema.safeParse(await readJson(req));
+  if (!parsed.success) return jsonError("Invalid update payload", 400);
 
   try {
     const { id } = await context.params;
-    const body = await req.json();
-    const parsed = updateSchema.safeParse(body);
-    if (!parsed.success) {
-      return NextResponse.json({ error: "Invalid update payload" }, { status: 400 });
-    }
-
     const db = getDb();
     const update = db
       .update(records)
@@ -39,36 +35,16 @@ export async function PATCH(
       ? (await db.batch([update, db.delete(stories).where(eq(stories.userId, user.id))]))[0]
       : await update;
 
-    if (!updated) {
-      return NextResponse.json({ error: "Record not found" }, { status: 404 });
-    }
-
-    return NextResponse.json({
-      record: {
-        id: updated.id,
-        date: updated.date,
-        source: updated.source,
-        text: updated.text,
-        tags: updated.tags,
-        isPrivate: updated.isPrivate,
-        energy: updated.energy,
-        createdAt: updated.createdAt.toISOString(),
-      },
-    });
+    if (!updated) return jsonError("Record not found", 404);
+    return NextResponse.json({ record: toRecord(updated) });
   } catch (err) {
-    console.error("PATCH record error:", err);
-    return NextResponse.json({ error: "Failed to update record." }, { status: 500 });
+    return serverError("PATCH record error", err, "Failed to update record.");
   }
 }
 
-export async function DELETE(
-  _req: Request,
-  context: { params: Promise<{ id: string }> }
-) {
+export async function DELETE(_req: Request, context: Params) {
   const user = await getSessionUser();
-  if (!user) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  if (!user) return unauthorized();
 
   try {
     const { id } = await context.params;
@@ -82,13 +58,9 @@ export async function DELETE(
       db.delete(stories).where(eq(stories.userId, user.id)),
     ]);
 
-    if (!deleted) {
-      return NextResponse.json({ error: "Record not found" }, { status: 404 });
-    }
-
+    if (!deleted) return jsonError("Record not found", 404);
     return NextResponse.json({ ok: true, id: deleted.id });
   } catch (err) {
-    console.error("DELETE record error:", err);
-    return NextResponse.json({ error: "Failed to delete record." }, { status: 500 });
+    return serverError("DELETE record error", err, "Failed to delete record.");
   }
 }
