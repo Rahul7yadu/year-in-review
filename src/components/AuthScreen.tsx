@@ -72,6 +72,7 @@ export function AuthScreen({ hasDatabase, onAuthenticated }: AuthScreenProps) {
         <div className="flex rounded-lg bg-slate-100 p-1 mb-6">
           <button
             type="button"
+            aria-pressed={mode === "login"}
             onClick={() => {
               setMode("login");
               setError(null);
@@ -86,6 +87,7 @@ export function AuthScreen({ hasDatabase, onAuthenticated }: AuthScreenProps) {
           </button>
           <button
             type="button"
+            aria-pressed={mode === "register"}
             onClick={() => {
               setMode("register");
               setError(null);
@@ -103,10 +105,11 @@ export function AuthScreen({ hasDatabase, onAuthenticated }: AuthScreenProps) {
         <form onSubmit={handleSubmit} className="space-y-4">
           {mode === "register" && (
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
+              <label htmlFor="auth-text" className="block text-xs font-medium text-slate-700 mb-1">
                 Name
               </label>
               <input
+                id="auth-text"
                 type="text"
                 required
                 value={name}
@@ -118,10 +121,11 @@ export function AuthScreen({ hasDatabase, onAuthenticated }: AuthScreenProps) {
           )}
 
           <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">
+            <label htmlFor="auth-email" className="block text-xs font-medium text-slate-700 mb-1">
               Email
             </label>
             <input
+              id="auth-email"
               type="email"
               required
               value={email}
@@ -132,10 +136,11 @@ export function AuthScreen({ hasDatabase, onAuthenticated }: AuthScreenProps) {
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">
+            <label htmlFor="auth-password" className="block text-xs font-medium text-slate-700 mb-1">
               Password
             </label>
             <input
+              id="auth-password"
               type="password"
               required
               minLength={6}
@@ -147,7 +152,7 @@ export function AuthScreen({ hasDatabase, onAuthenticated }: AuthScreenProps) {
           </div>
 
           {error && (
-            <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+            <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
               {error}
             </div>
           )}

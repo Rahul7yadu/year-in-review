@@ -6,6 +6,7 @@ import { chatMessages, insights, records } from "@/db/schema";
 import { getSessionUser } from "@/lib/auth";
 import { generateStructuredJson, isGeminiConfigured } from "@/lib/gemini";
 import type { EvidenceCitation } from "@/lib/types";
+import { groundCitations } from "@/lib/evidence";
 
 const chatSchema = z.object({
   message: z.string().trim().min(1, "Enter a question.").max(2000),
@@ -98,7 +99,7 @@ Return strictly valid JSON:
         userId: user.id,
         role: "assistant",
         content: String(aiReply.answer || "I couldn't find enough evidence to answer that."),
-        citations: Array.isArray(aiReply.citations) ? aiReply.citations.slice(0, 4) : [],
+        citations: groundCitations(aiReply.citations, userRecords, 4),
         evidenceNote: String(aiReply.evidenceNote || ""),
       })
       .returning();

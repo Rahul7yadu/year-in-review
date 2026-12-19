@@ -6,6 +6,7 @@ import { insights, records } from "@/db/schema";
 import { getSessionUser } from "@/lib/auth";
 import { generateStructuredJson, isGeminiConfigured } from "@/lib/gemini";
 import type { ConfidenceLevel, EvidenceCitation } from "@/lib/types";
+import { groundCitations } from "@/lib/evidence";
 
 const challengeSchema = z.object({
   feedback: z.string().trim().min(2, "Enter your feedback or challenge.").max(1000),
@@ -104,6 +105,7 @@ Return strictly valid JSON:
     );
 
     const validConfidence = new Set<ConfidenceLevel>(["High", "Medium", "Low"]);
+    const evidence = groundCitations(revised.evidence, userRecords, 3);
     const [updated] = await db
       .update(insights)
       .set({
@@ -112,9 +114,7 @@ Return strictly valid JSON:
         confidence: validConfidence.has(revised.confidence)
           ? revised.confidence
           : existing.confidence,
-        evidence: Array.isArray(revised.evidence)
-          ? revised.evidence.slice(0, 3)
-          : existing.evidence,
+        evidence: evidence.length > 0 ? evidence : existing.evidence,
         evidenceNote: String(revised.evidenceNote || existing.evidenceNote).slice(0, 600),
         revisionNote: String(
           revised.revisionNote || "Revised based on your feedback."

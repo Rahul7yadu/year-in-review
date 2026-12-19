@@ -5,6 +5,7 @@ import { insights, records } from "@/db/schema";
 import { getSessionUser } from "@/lib/auth";
 import { generateStructuredJson, isGeminiConfigured } from "@/lib/gemini";
 import type { ConfidenceLevel, EvidenceCitation, InsightCategory } from "@/lib/types";
+import { groundCitations } from "@/lib/evidence";
 
 interface GeneratedInsight {
   category: InsightCategory;
@@ -91,16 +92,27 @@ For blind_spot insights, explicitly note where tracking is missing or sparse.`;
       title: String(item.title || "Untitled insight").slice(0, 160),
       summary: String(item.summary || "").slice(0, 1200),
       confidence: validConfidence.has(item.confidence) ? item.confidence : "Medium",
-      evidence: Array.isArray(item.evidence) ? item.evidence.slice(0, 3) : [],
+      evidence: groundCitations(item.evidence, userRecords, 3),
       evidenceNote: String(
         item.evidenceNote || "Based strictly on the currently ingested records."
       ).slice(0, 600),
       revisionNote: null,
-    }));
+    })).filter((item) => item.evidence.length > 0);
+
+    // Keep the previous insights when the model returns nothing usable.
+    if (normalized.length === 0) {
+      return NextResponse.json(
+        { error: "The model returned no insights backed by your records. Try again." },
+        { status: 502 }
+      );
+    }
 
     // Replace previous insights for this user
-    await db.delete(insights).where(eq(insights.userId, user.id));
-    const inserted = await db.insert(insights).values(normalized).returning();
+    // `batch` runs both statements in one transaction.
+    const [, inserted] = await db.batch([
+      db.delete(insights).where(eq(insights.userId, user.id)),
+      db.insert(insights).values(normalized).returning(),
+    ]);
 
     return NextResponse.json({
       insights: inserted.map((i) => ({

@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db";
-import { records } from "@/db/schema";
+import { records, stories } from "@/db/schema";
 import { getSessionUser } from "@/lib/auth";
 
 const updateSchema = z.object({
@@ -29,11 +29,15 @@ export async function PATCH(
     }
 
     const db = getDb();
-    const [updated] = await db
+    const update = db
       .update(records)
       .set(parsed.data)
       .where(and(eq(records.id, id), eq(records.userId, user.id)))
       .returning();
+    // A saved story may quote the record, so locking a record discards the story atomically.
+    const [updated] = parsed.data.isPrivate
+      ? (await db.batch([update, db.delete(stories).where(eq(stories.userId, user.id))]))[0]
+      : await update;
 
     if (!updated) {
       return NextResponse.json({ error: "Record not found" }, { status: 404 });

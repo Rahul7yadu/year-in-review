@@ -5,6 +5,7 @@ import { insights, plans, records, stories } from "@/db/schema";
 import { getSessionUser } from "@/lib/auth";
 import { generateStructuredJson, isGeminiConfigured } from "@/lib/gemini";
 import type { StoryChapter } from "@/lib/types";
+import { isInsightShareable } from "@/lib/evidence";
 
 interface StoryPayload {
   headline: string;
@@ -39,17 +40,14 @@ export async function POST(req: Request) {
 
     // HARD PRIVACY FILTER:
     // 1. Exclude every record marked private before sending anything to Gemini.
-    const privateRecordIds = new Set(allRecords.filter((r) => r.isPrivate).map((r) => r.id));
     const publicRecords = allRecords.filter((r) => !r.isPrivate);
-    const excludedPrivateRecords = privateRecordIds.size;
+    const excludedPrivateRecords = allRecords.length - publicRecords.length;
 
-    // 2. Exclude ANY insight supported by even one private record (mixed-evidence excluded in full).
-    const safeInsights = allInsights.filter((insight) => {
-      const citesPrivate = (insight.evidence || []).some(
-        (ev) => ev.recordId && privateRecordIds.has(ev.recordId)
-      );
-      return !citesPrivate;
-    });
+    // 2. Keep an insight only if every citation is an existing non-private record.
+    const publicRecordIds = new Set(publicRecords.map((r) => r.id));
+    const safeInsights = allInsights.filter((insight) =>
+      isInsightShareable(insight.evidence, publicRecordIds)
+    );
     const excludedPrivateInsights = allInsights.length - safeInsights.length;
 
     if (publicRecords.length === 0) {
@@ -62,8 +60,10 @@ export async function POST(req: Request) {
     const planRow = userPlans[0] ?? null;
     const safeInsightIds = new Set(safeInsights.map((i) => i.id));
     const safeCommitments = planRow
-      ? planRow.commitments.filter((c) =>
-          c.linkedInsightIds.every((id) => safeInsightIds.has(id))
+      ? planRow.commitments.filter(
+          (c) =>
+            c.linkedInsightIds.length > 0 &&
+            c.linkedInsightIds.every((id) => safeInsightIds.has(id))
         )
       : [];
 

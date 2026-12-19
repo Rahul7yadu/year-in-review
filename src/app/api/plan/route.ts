@@ -91,10 +91,14 @@ Every theme and commitment MUST link back to at least one exact insight id from 
       requestedModel
     );
 
-    const themes = Array.isArray(generated.themes) ? generated.themes : [];
-    const commitments = Array.isArray(generated.commitments)
-      ? generated.commitments
-      : [];
+    const checked = savePlanSchema.safeParse(generated);
+    if (!checked.success) {
+      return NextResponse.json(
+        { error: "The model returned a malformed plan. Try again." },
+        { status: 502 }
+      );
+    }
+    const { themes, commitments } = checked.data;
 
     const existing = await db.select().from(plans).where(eq(plans.userId, user.id));
     if (existing.length > 0) {

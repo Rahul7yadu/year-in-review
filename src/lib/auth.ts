@@ -5,9 +5,13 @@ import type { AuthUser } from "./types";
 const COOKIE_NAME = "yir_session";
 
 function getSecret(): Uint8Array {
-  const secret =
-    process.env.SESSION_SECRET ||
-    "dev-only-insecure-session-secret-change-in-production";
+  let secret = process.env.SESSION_SECRET;
+  if (!secret) {
+    if (process.env.NODE_ENV === "production") {
+      throw new Error("SESSION_SECRET is required in production.");
+    }
+    secret = "dev-only-insecure-session-secret-change-in-production";
+  }
   return new TextEncoder().encode(secret);
 }
 

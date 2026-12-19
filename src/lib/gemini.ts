@@ -1,13 +1,5 @@
 import { GoogleGenAI } from "@google/genai";
-
-export const SUPPORTED_MODELS = [
-  { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash Lite (Default)" },
-  { id: "gemini-3.5-flash", label: "Gemini 3.5 Flash" },
-  { id: "gemini-3.5-pro", label: "Gemini 3.5 Pro" },
-  { id: "gemini-2.5-flash", label: "Gemini 2.5 Flash (Legacy)" },
-] as const;
-
-export const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
+import { DEFAULT_GEMINI_MODEL, SUPPORTED_MODELS } from "./models";
 
 const SUPPORTED_MODEL_IDS = new Set<string>(SUPPORTED_MODELS.map((m) => m.id));
 
@@ -38,6 +30,34 @@ export function getGeminiClient(): GoogleGenAI {
   return new GoogleGenAI({ apiKey });
 }
 
+const MAX_ATTEMPTS = 3;
+const RETRY_BASE_MS = 500;
+const RETRYABLE_STATUS = new Set([429, 500, 502, 503, 504]);
+
+class EmptyResponseError extends Error {}
+
+function isRetryable(err: unknown): boolean {
+  if (err instanceof SyntaxError || err instanceof EmptyResponseError) return true;
+  const status = (err as { status?: unknown } | null)?.status;
+  return typeof status === "number" && RETRYABLE_STATUS.has(status);
+}
+
+function parseJson<T>(text: string): T {
+  // Strip markdown code fences if the model included them
+  const cleaned = text.replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/, "").trim();
+  return JSON.parse(cleaned) as T;
+}
+
+/**
+ * Calls Gemini in JSON mode and parses the reply.
+ * Rate limits, 5xx errors, empty replies, and malformed JSON are retried
+ * with exponential backoff.
+ *
+ * @param systemInstruction Role and output shape for the model.
+ * @param userPrompt Data and question for this call.
+ * @param model Requested model id. Unsupported ids fall back to the default.
+ * @throws The last error after {@link MAX_ATTEMPTS} attempts, or a non-retryable error at once.
+ */
 export async function generateStructuredJson<T>(
   systemInstruction: string,
   userPrompt: string,
@@ -45,26 +65,24 @@ export async function generateStructuredJson<T>(
 ): Promise<T> {
   const ai = getGeminiClient();
   const chosenModel = resolveGeminiModel(model);
-  const response = await ai.models.generateContent({
-    model: chosenModel,
-    contents: userPrompt,
-    config: {
-      systemInstruction,
-      responseMimeType: "application/json",
-      temperature: 0.3,
-    },
-  });
 
-  const text = response.text?.trim();
-  if (!text) {
-    throw new Error("Gemini returned an empty response.");
-  }
-
-  try {
-    return JSON.parse(text) as T;
-  } catch {
-    // Strip markdown code fences if the model included them
-    const cleaned = text.replace(/^```json\s*/i, "").replace(/```\s*$/, "").trim();
-    return JSON.parse(cleaned) as T;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const response = await ai.models.generateContent({
+        model: chosenModel,
+        contents: userPrompt,
+        config: {
+          systemInstruction,
+          responseMimeType: "application/json",
+          temperature: 0.3,
+        },
+      });
+      const text = response.text?.trim();
+      if (!text) throw new EmptyResponseError("Gemini returned an empty response.");
+      return parseJson<T>(text);
+    } catch (err) {
+      if (attempt >= MAX_ATTEMPTS || !isRetryable(err)) throw err;
+      await new Promise((resolve) => setTimeout(resolve, RETRY_BASE_MS * 2 ** (attempt - 1)));
+    }
   }
 }

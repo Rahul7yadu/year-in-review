@@ -10,8 +10,17 @@ const DATE_PATTERNS = [
   /(\d{4}-\d{2}-\d{2})/,
   /(\d{4}\/\d{2}\/\d{2})/,
   /(\d{4})(\d{2})(\d{2})T\d{6}/, // ICS DTSTART
+  /^(\d{4})(\d{2})(\d{2})$/, // ICS all-day DTSTART
 ];
 
+const WHOLE_DATE =
+  /^(?:(?:[a-z]{3},? )?(?:[a-z]{3,9}\.? \d{1,2},? \d{4}|\d{1,2} [a-z]{3,9}\.?,? \d{4})(?: [\d:]+(?: ?(?:[ap]m|gmt|utc|[+-]\d{4}))?)?|\d{1,2}\/\d{1,2}\/\d{4})$/i;
+
+/**
+ * Converts a date-like string to `YYYY-MM-DD`.
+ *
+ * @returns `"Undated"` when no date can be read.
+ */
 export function normalizeDate(raw?: string | null): string {
   if (!raw) return "Undated";
   const trimmed = raw.trim();
@@ -27,6 +36,8 @@ export function normalizeDate(raw?: string | null): string {
     }
   }
 
+  // `new Date` accepts free text ("Team of 12" -> 2001-12-01), so only pass it whole date strings.
+  if (!WHOLE_DATE.test(trimmed)) return "Undated";
   const parsed = new Date(trimmed);
   if (!Number.isNaN(parsed.getTime())) {
     const y = parsed.getFullYear();
@@ -153,7 +164,9 @@ export function parseIcs(content: string, sourceLabel: string): {
   records: ParsedRecordInput[];
   warnings: string[];
 } {
-  const blocks = content.split(/BEGIN:VEVENT/i).slice(1);
+  // RFC 5545: a line starting with a space or tab continues the previous line.
+  const unfolded = content.replace(/\r?\n[ \t]/g, "");
+  const blocks = unfolded.split(/BEGIN:VEVENT/i).slice(1);
   if (blocks.length === 0) {
     return { records: [], warnings: ["No calendar events (VEVENT) found in .ics file."] };
   }
@@ -234,7 +247,7 @@ export function parsePlainText(content: string, sourceLabel: string): {
   warnings: string[];
 } {
   const chunks = content
-    .split(/\n{2,}|\r?\n(?=\d{4}-\d{2}-\d{2}|\d{4}\/\d{2}\/\d{2}|[-*]\s+\d{4}-\d{2}-\d{2})/)
+    .split(/(?:\r?\n){2,}|\r?\n(?=\d{4}-\d{2}-\d{2}|\d{4}\/\d{2}\/\d{2}|[-*]\s+\d{4}-\d{2}-\d{2})/)
     .map((c) => c.trim())
     .filter(Boolean);
 
@@ -258,6 +271,14 @@ export function parsePlainText(content: string, sourceLabel: string): {
   };
 }
 
+/**
+ * Parses pasted text or a file into records. The format is chosen by file
+ * extension (`.csv`, `.ics`, `.json`); anything else is read as plain text.
+ *
+ * @param content Raw file or pasted content.
+ * @param filenameOrSource File name, or a source label for pasted text.
+ * @returns Parsed records plus human-readable warnings.
+ */
 export function parseInputContent(
   content: string,
   filenameOrSource: string
